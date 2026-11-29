@@ -120,6 +120,9 @@ esac
 if [ -n "$DEST" ]; then
   mkdir -p "$DEST"
   cp -R "$SRC_DIR"/. "$DEST"/
+  # The wrapper template used to ship as develop-phase-wrapper.js: a project linter or typecheck read its
+  # __PLACEHOLDERS__ as code and went red (Kandelio's eslint over .pi/, 2026-11-29). It is .js.tpl now; drop the old copy.
+  rm -f "$DEST/develop-phase-wrapper.js"
 
   echo "✓ harness-audit installed at $DEST"
   echo "  Files: $(ls "$DEST" | tr '\n' ' ')"

@@ -29,7 +29,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const SRC = path.join(__dirname, '..', '..', 'workflows');
-// The template's version (plugins/harness-audit/skills/harness-audit/develop-phase-wrapper.js, its "harness wrapper
+// The template's version (plugins/harness-audit/skills/harness-audit/develop-phase-wrapper.js.tpl, its "harness wrapper
 // vN" line; validate.js keeps the two equal). Bump both when a wrapper written before would miss something.
 // v2: args with `tickets` go to develop-spec (loops 1.4.0).
 const WRAPPER_VERSION = 2;
@@ -69,7 +69,7 @@ function notice(cwd) {
     : "this project's develop-phase wrapper is older than the harness-audit template (it misses what the template added since, such as sending args with `tickets` to develop-spec)";
   return `harness-loops: ${what}. Tell the user in one line and offer to bring it up to date; do it only if they agree, `
     + `with the harness-audit skill (a fork: its Step 0 migration; an older wrapper: keep the CONFIG block, take the rest `
-    + `from the skill's develop-phase-wrapper.js)${fs.existsSync(ready) ? `, or by copying the file already prepared at ${ready} after comparing its CONFIG with the current one` : ''}. `
+    + `from the skill's develop-phase-wrapper.js.tpl)${fs.existsSync(ready) ? `, or by copying the file already prepared at ${ready} after comparing its CONFIG with the current one` : ''}. `
     + 'Commit only that file, with no Co-Authored-By line.';
 }
 

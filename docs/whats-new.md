@@ -4,6 +4,13 @@ Every change to the harness that an operator can notice, newest first. Each entr
 not how it is built. Minor internal fixes live in the commits; they make the list only when they
 change behavior.
 
+## 2026-11-29 · The wrapper template no longer turns a project's lint red (audit 3.2.1, loops 1.11.3)
+
+The skill folder is copied whole into a project for Pi, Cursor and Antigravity (`.pi/skills/`, `.cursor/skills/`,
+`.agents/skills/`), and it carried the develop-phase wrapper template as a `.js` full of `__PLACEHOLDERS__`. A project
+whose linter reads those folders went red for a file it never wrote (Kandelio's eslint, which blocked a commit). The
+template is `develop-phase-wrapper.js.tpl` now, and reinstalling the skill removes the old `.js` copy.
+
 ## 2026-11-29 · A resumed waves run leaves landed tickets alone (loops 1.11.2)
 
 Resuming a `develop-spec` run used to start again a ticket that had already merged: nothing to change, no commit, and

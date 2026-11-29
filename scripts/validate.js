@@ -260,6 +260,27 @@ check('a module two plugins need ships byte-identical in each of them', () => {
   return Object.entries(SHARED).map(([rel, ps]) => `${path.basename(rel)} ×${ps.length}`).join(' · ');
 });
 
+// A skill folder is copied whole into projects (.pi/skills/, .cursor/skills/, .agents/skills/ by install.sh), where
+// the project's own linter and typecheck read it. A template with __PLACEHOLDERS__ under a code extension turned
+// Kandelio's eslint red (2026-11-29). Templates ship as .tpl.
+// Negative control (2026-11-29): the template renamed back to develop-phase-wrapper.js → exit 1 with
+// "…/develop-phase-wrapper.js carries placeholders under a code extension".
+check('skill folders copied into projects hold no template a project linter would read as code', () => {
+  const bad = [];
+  const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+    const f = path.join(d, e.name);
+    if (e.isDirectory()) walk(f);
+    else if (/\.(c|m)?(j|t)sx?$/.test(e.name) && /__[A-Z][A-Z_]+__/.test(fs.readFileSync(f, 'utf8'))) bad.push(path.relative(ROOT, f));
+  } };
+  for (const plugin of fs.readdirSync(path.join(ROOT, 'plugins'))) {
+    const skills = path.join(ROOT, 'plugins', plugin, 'skills');
+    if (fs.existsSync(skills)) walk(skills);
+  }
+  if (bad.length) throw new Error(`${bad.join(', ')} carries placeholders under a code extension: name it .tpl, or a project linter goes red on the copy`);
+  if (!/rm -f "\$DEST\/develop-phase-wrapper\.js"/.test(fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8'))) throw new Error('install.sh no longer removes the old develop-phase-wrapper.js from a reinstalled skill copy');
+  return 'no placeholder template under a code extension · old copy removed on reinstall';
+});
+
 // The same claim through the real installer: `claude plugin install` into a throwaway
 // CLAUDE_CONFIG_DIR, one plugin at a time, then the isolation report over the copy it installed.
 // It never touches ~/.claude. Without the CLI it is unrun, never green.
@@ -274,7 +295,8 @@ check('each plugin installs ALONE through `claude plugin install` and its instal
     try {
       run(['plugin', 'marketplace', 'add', ROOT]);
       run(['plugin', 'install', `${name}@harness-audit`]);
-      const installed = JSON.parse(run(['plugin', 'list', '--json']));
+      // Claude Code ships plugins of its own (id ending in @builtin, seen 2026-11-29); they are present in any config dir.
+      const installed = JSON.parse(run(['plugin', 'list', '--json'])).filter((p) => !String(p.id).endsWith('@builtin'));
       if (installed.length !== 1 || installed[0].id !== `${name}@harness-audit`) {
         throw new Error(`installing ${name} left [${installed.map((p) => p.id).join(', ')}] installed`);
       }
@@ -3872,7 +3894,7 @@ check('develop-phase routeByJev: a downgrade goes one tier at most and never bel
 });
 
 check('develop-phase wrapper: config + per-run args reach the loop, a missing copy falls back, an inner error does not', () => {
-  const tpl = read('plugins/harness-audit/skills/harness-audit/develop-phase-wrapper.js');
+  const tpl = read('plugins/harness-audit/skills/harness-audit/develop-phase-wrapper.js.tpl');
   const left = tpl.match(/__[A-Z]+__/g) || [];
   for (const ph of ['__LANG__', '__PREFLIGHT__', '__MODELS__', '__CONTEXT__', '__FORBIDDEN__', '__HOME__']) {
     if (!left.includes(ph)) throw new Error(`the wrapper template lost its ${ph} placeholder — SKILL.md Step 4b tells the audit to fill it`);
@@ -3983,7 +4005,7 @@ check('sync-workflows keeps the stable copy equal to the shipped loop, and only 
       const o = execFileSync('node', [hook], { input: JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup', cwd }), env, encoding: 'utf8' });
       return o ? JSON.parse(o).hookSpecificOutput.additionalContext : '';
     };
-    const tpl = read('plugins/harness-audit/skills/harness-audit/develop-phase-wrapper.js');
+    const tpl = read('plugins/harness-audit/skills/harness-audit/develop-phase-wrapper.js.tpl');
     const tplVersion = Number((tpl.match(/harness wrapper v(\d+)/) || [])[1]);
     if (tplVersion !== require(hook).WRAPPER_VERSION) throw new Error(`the template says "harness wrapper v${tplVersion}" and sync-workflows expects v${require(hook).WRAPPER_VERSION} — bump both together`);
     fs.mkdirSync(path.join(dir, '.agents', 'harness-migrations', 'v1-ready'), { recursive: true });
