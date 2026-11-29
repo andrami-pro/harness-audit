@@ -4,6 +4,14 @@ Every change to the harness that an operator can notice, newest first. Each entr
 not how it is built. Minor internal fixes live in the commits; they make the list only when they
 change behavior.
 
+## 2026-11-29 · A resumed waves run leaves landed tickets alone (loops 1.11.2)
+
+Resuming a `develop-spec` run used to start again a ticket that had already merged: nothing to change, no commit, and
+it was committed as `blocked` over its own `done` (three tickets on mtc-platform, fixed by hand). Now a ticket whose
+file says `done` is not reopened, its dependents go on, the brief lists it under "Already landed before this run",
+and the seat that marks a ticket `blocked` never overwrites a `done`. Pi was not affected: it reads the ticket files
+on disk at every start.
+
 ## 2026-11-26 · The baseline ships in the plugin (guards 1.4.0)
 
 The gate that stops a turn on a failing tree, the "this project is behind" notice and the command that brings a
