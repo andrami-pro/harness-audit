@@ -305,7 +305,7 @@ preflight, optional commit — is one global script that ships with the `harness
 loop reach all of them at once; a copied loop is a fork that never gets it. The project gets a wrapper
 whose only content is its config:
 
-1. Copy [develop-phase-wrapper.js](develop-phase-wrapper.js) to `.claude/workflows/develop-phase.js`.
+1. Copy [develop-phase-wrapper.js.tpl](develop-phase-wrapper.js.tpl) to `.claude/workflows/develop-phase.js`.
 2. Fill the placeholders: `__LANG__` from the deliverable-language line in `AGENTS.md` (ask once and add
    that line when it is missing), `__PREFLIGHT__` from Step 1, `__MODELS__` from the line-up resolved in
    Step 4a (`{ scout, analyst, implementer, reviewer, preflight, commit }`), `__CONTEXT__` with the files
