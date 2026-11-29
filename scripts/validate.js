@@ -3617,6 +3617,9 @@ check('develop-spec waves: plan first, frontier by Blocked by, slots, one migrat
 //   a failed resolution merged anyway .................. same message (got […,"01:done 02:done 03:done",2,0])
 //   the scheduler ignoring baselineProblem ............. "a preflight that is red … did not stop the run …" (got ["01:not-started 02:not-started 03:not-started",…])
 //   a dead baseline seat treated as red ................ "baselinePreflight: false, a reused worktree or a baseline seat that returned nothing must not stop the run" (got […,"01:not-started 02:not-started 03:ready-for-agent"])
+// Negative controls (2026-11-29, same method — all exit 1 with "a resumed run started a ticket whose file already says done …"):
+//   the landed return made `if (false)`, the worktree seat's done check reworded, the mark seat's done guard reworded,
+//   and already-done not counted as done for the frontier.
 check('develop-spec plumbing: a red baseline preflight stops before any implementer, a ticket that never started leaves nothing, one conflict resolution', () => {
   const harness = (file) => {
     const src = require('fs').readFileSync(file, 'utf8').replace(/^export /m, '');
@@ -3625,16 +3628,19 @@ check('develop-spec plumbing: a red baseline preflight stops before any implemen
     const pf = (exitCode, skipped = []) => ({ exitCode, skipped, failedCheck: exitCode ? 'typecheck' : null, tail: exitCode ? 'error TS2307: cannot find module x' : 'ok' });
     const run = async (args, opt = {}) => {
       const calls = []; const merges = {};
-      const tickets = [T('01'), T('02'), T('03')];
+      const tickets = opt.tickets ?? [T('01'), T('02'), T('03')];
       const agent = async (prompt, o) => {
         const l = String(o.label); calls.push({ l, prompt });
         if (l === 'read') return { root: '/r', branch: 'main', head: 'h0', dirty: [], agents: [], error: null, tickets };
         const [id, ...rest] = l.split(':'); const seat = rest.join(':');
         if (id === 'final') return '[PASS] a — x\nAPPROVED';
-        if (seat === 'worktree') return opt.setupFail === id ? { done: false, fresh: true, note: 'pnpm install failed' } : { done: true, fresh: opt.fresh ?? true, note: '' };
+        // opt.landed: ticket files that already say done on disk while the read (replayed by a resume) still says ready.
+        const onDisk = (opt.landed ?? []).includes(id);
+        if (seat === 'worktree') return onDisk && /If it says done, the ticket landed/.test(prompt) ? { done: false, fresh: false, landed: true, note: '' }
+          : opt.setupFail === id ? { done: false, fresh: true, note: 'pnpm install failed' } : { done: true, fresh: opt.fresh ?? true, note: '' };
         if (seat === 'baseline') return opt.baseline === undefined ? pf(0) : opt.baseline;
         if (seat === 'tidy') return { done: true, hash: null, note: '' };
-        if (seat === 'mark') return { done: true, hash: 'k', note: '' };
+        if (seat === 'mark') return onDisk && /If it already says done/.test(prompt) ? { done: false, hash: null, note: 'already done' } : { done: true, hash: 'k', note: '' };
         if (seat === 'resolve') return { done: opt.resolve === true, hash: null, note: opt.resolve ? '' : 'both sides rewrote a.ts' };
         if (seat === 'merge') {
           merges[id] = (merges[id] || 0) + 1;
@@ -3661,6 +3667,9 @@ check('develop-spec plumbing: a red baseline preflight stops before any implemen
       const setup = await run({}, { setupFail: '01' });
       const fixed = await run({}, { conflict: '02', resolve: true });
       const unfixed = await run({}, { conflict: '02', resolve: false });
+      // A resume (mtc-platform, 2026-11-25): 01 merged before the stop, the replayed read still says ready, 02 needs 01.
+      const resumed = await run({}, { tickets: [T('01'), T('02', { blockedBy: ['01'] }), T('03')], landed: ['01'] });
+      const onlyDone = await run({}, { tickets: [T('01')], landed: ['01'] });
       console.log(JSON.stringify({
         green: [green.st, green.n(/:baseline$/), green.out.handoff.status, green.calls.find((c) => c.l === '01:worktree').prompt.includes("reuse it and bring it up to date: `git -C '/r/.claude/worktrees/spec-prd-9-01' merge 'main'`")],
         red: [red.st, red.n(/:impl/), red.n(/:baseline$/), red.n(/:mark$/), red.n(/:tidy$/) >= 1, /nothing ran: the preflight .* fails in a fresh worktree/.test(red.out.handoff.blocker), /TS2307/.test(red.out.handoff.blocker), /Not started \(\d\)/.test(red.out.brief)],
@@ -3669,6 +3678,8 @@ check('develop-spec plumbing: a red baseline preflight stops before any implemen
         setup: [setup.st, setup.n(/^01:mark$/), setup.n(/^01:tidy$/), setup.n(/^01:impl/), /01 did not start: worktree not ready: pnpm install failed/.test(setup.out.handoff.blocker)],
         conflict: [fixed.st, fixed.n(/^02:merge$/), /02 landed after a seat resolved a merge conflict/.test(fixed.out.brief), /keep BOTH intents/.test(fixed.calls.find((c) => c.l === '02:resolve')?.prompt || ''),
           unfixed.st, unfixed.n(/^02:merge$/), unfixed.n(/^02:mark$/)],
+        resumed: [resumed.st, resumed.n(/^01:(?!worktree$)/), resumed.n(/^02:merge$/), /Already landed before this run \(1\)/.test(resumed.out.brief),
+          /If it already says done/.test(unfixed.calls.find((c) => c.l === '02:mark')?.prompt || ''), onlyDone.out.handoff.status],
       }));
     })().catch((e) => console.log('THREW ' + e.stack));
   };
@@ -3683,6 +3694,7 @@ check('develop-spec plumbing: a red baseline preflight stops before any implemen
     optOut: [[0, ALL, 0, ALL, ALL], 'baselinePreflight: false, a reused worktree or a baseline seat that returned nothing must not stop the run'],
     setup: [['01:not-started 02:done 03:done', 0, 1, 0, true], 'a ticket whose worktree could not be set up was committed as blocked, or its empty worktree was not removed, or the other tickets stopped'],
     conflict: [[ALL, 2, true, true, '01:done 02:blocked 03:done', 1, 1], 'a merge conflict did not get one resolution attempt in the ticket worktree, the brief does not say the resolution was unreviewed, or a failed attempt was merged anyway'],
+    resumed: [[ALL, 0, 1, true, true, 'complete'], 'a resumed run started a ticket whose file already says done (it gets committed as blocked over its own done), its dependents did not go on, the brief hides it, or the blocked mark can still overwrite a done'],
   };
   for (const [k, [v, why]] of Object.entries(want)) {
     if (JSON.stringify(r[k]) !== JSON.stringify(v)) throw new Error(`${why} (got ${JSON.stringify(r[k])})`);

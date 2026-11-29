@@ -61,7 +61,8 @@ develop-spec was called by name with the project config passed by hand in `args`
 - **A resume marked finished tickets `blocked`.** In run 3, 05 first stopped (`chore(tickets): 05 blocked`, 13:42)
   and was resumed. At 16:42–16:46 the resume committed `01 blocked`, `05 blocked`, `06 blocked`, although all three were
   already merged and marked `done`. It was fixed by hand one minute later (`d0f9457`, "un resume los marcó blocked por
-  error"). Not reproduced and not yet fixed in the plugin as of 2026-11-27.
+  error"). Fixed in harness-loops 1.11.2 (2026-11-29): a resume replays the read seat, which still said ready, so
+  the merged tickets started again, found nothing to commit and were marked blocked.
   - Fix: on resume, a ticket whose file says `Status: done`, or whose branch is already merged into the base, is never
     touched again. Add a negative control that resumes a run with a done ticket in it.
 

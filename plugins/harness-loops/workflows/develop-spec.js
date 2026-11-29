@@ -873,7 +873,12 @@ const ticketPath = (t) => `${TICKETS}/${t.file}`
 const statusLine = (t, status, comment) => `In ${read.root}, edit ${ticketPath(t)}: set the \`Status:\` line to ${status}, and append under
 \`## Comments\` (create the heading at the end if missing) one line "- <today's date, YYYY-MM-DD>: ${comment}", in ${language}.
 Then \`git add -- ${q(ticketPath(t))}\` and \`git commit -m ${q(`chore(tickets): ${t.id} ${status}`)}\` — stage that file by name only.`
-const mark = (t, why) => serial(() => agent(`${SEAT}${statusLine(t, 'blocked', `develop-spec: ${why}`)}
+// A resumed run replays from where it stopped, and a ticket merged before the stop used to start again from nothing:
+// no change to make, no commit, and it was committed as blocked over its own done (01, 05, 06 on mtc-platform,
+// 2026-11-25). The status a merge wrote is never overwritten.
+const mark = (t, why) => serial(() => agent(`${SEAT}First read the \`Status:\` line of ${ticketPath(t)} in ${read.root}. If it already says ${DONE},
+the ticket landed: change nothing, done=false, note "already ${DONE}". Otherwise:
+${statusLine(t, 'blocked', `develop-spec: ${why}`)}
 Return done, hash (git rev-parse --short HEAD), note.`, { model: 'sonnet', label: `${t.id}:mark`, phase: 'Waves', schema: MERGE_SCHEMA }))
 const LAND_SCHEMA = {
   type: 'object',
@@ -885,8 +890,8 @@ const LAND_SCHEMA = {
 const WORKTREE_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['done', 'fresh', 'note'],
-  properties: { done: { type: 'boolean' }, fresh: { type: 'boolean' }, note: { type: 'string' } },
+  required: ['done', 'fresh', 'landed', 'note'],
+  properties: { done: { type: 'boolean' }, fresh: { type: 'boolean' }, landed: { type: 'boolean' }, note: { type: 'string' } },
 }
 // A ticket that stops before any implementer wrote a line leaves nothing worth keeping: its empty worktree and branch
 // go, and its ticket stays ready-for-agent. After one config error there used to be three empty worktrees, three
@@ -934,6 +939,8 @@ const runTicket = async (t) => {
   // A ticket blocked earlier kept its worktree and branch for inspection; set back to ready-for-agent, it resumes there.
   const made = await agent(
     `${SEAT}Prepare this ticket's worktree. Run each command as written; change nothing else.
+0. Read the \`Status:\` line of ${ticketPath(t)} in ${read.root}. If it says ${DONE}, the ticket landed in an earlier run:
+   create nothing, run nothing else, and return done=false, fresh=false, landed=true. Otherwise landed=false and go on.
 1. cd ${q(read.root)}
 2. If the directory ${q(workdir)} exists, reuse it and bring it up to date: \`git -C ${q(workdir)} merge ${q(read.branch)}\`
    (a kept branch was cut before other tickets landed). If that merge conflicts, run \`git -C ${q(workdir)} merge --abort\`,
@@ -945,6 +952,7 @@ done=true when every step succeeded; otherwise done=false and the failing step's
 fresh=true when step 2 created the worktree on a new branch; false when the directory or the branch already existed.`,
     { model: 'haiku', label: `${t.id}:worktree`, phase: 'Waves', schema: WORKTREE_SCHEMA }
   )
+  if (made?.landed) return { id: t.id, status: 'already-done', reason: `${ticketPath(t)} already says ${DONE}` }
   if (!made?.done) return notStarted(t, branch, workdir, `worktree not ready: ${made?.note ?? 'the seat returned nothing'}`)
   if (cfg.baselinePreflight !== false && (baseline || made.fresh)) {
     await checkBaseline(t, workdir)
@@ -1024,12 +1032,14 @@ for (;;) {
   if (!running.size) break
   const r = await Promise.race(running.values())
   running.delete(r.id)
-  state[r.id] = r.status === DONE ? DONE : r.status === 'not-started' ? 'not-started' : 'blocked'
+  state[r.id] = r.status === DONE || r.status === 'already-done' ? DONE : r.status === 'not-started' ? 'not-started' : 'blocked'
   results[r.id] = r
-  log(r.status === DONE ? `✓ ${r.id} merged ${r.hash}` : `⛔ ${r.id} ${r.status === 'not-started' ? 'not started' : 'blocked'} — ${String(r.reason).slice(0, 160)}`)
+  log(r.status === DONE ? `✓ ${r.id} merged ${r.hash}` : r.status === 'already-done' ? `✓ ${r.id} had already landed — left as it was` : `⛔ ${r.id} ${r.status === 'not-started' ? 'not started' : 'blocked'} — ${String(r.reason).slice(0, 160)}`)
 }
 
 const landed = tickets.filter((t) => results[t.id]?.status === DONE)
+// Landed before this run (a resume, or a read that predates the merge): left untouched, and its dependents go on.
+const already = tickets.filter((t) => results[t.id]?.status === 'already-done')
 const stuck = tickets.filter((t) => results[t.id]?.status === 'blocked')
 // Stopped before any implementer wrote a line: the ticket file still says ready-for-agent, nothing was left behind.
 const notRun = tickets.filter((t) => results[t.id]?.status === 'not-started')
@@ -1086,6 +1096,7 @@ const decisions = [...new Set([
 const brief = [
   `## Waves — ${TICKETS}`,
   `Landed (${landed.length}):`, ...landed.map((t) => line(t, `merged ${results[t.id].hash}`)),
+  ...(already.length ? [`Already landed before this run (${already.length}) — left as they were:`, ...already.map((t) => line(t))] : []),
   `Blocked (${stuck.length}):`, ...stuck.map((t) => line(t, `${String(results[t.id].reason).slice(0, 300)}${results[t.id].workdir ? ` — worktree ${results[t.id].workdir}` : ''}`)),
   ...(notRun.length ? [`Not started (${notRun.length}) — still ready-for-agent, nothing left behind:`, ...notRun.map((t) => line(t, `${String(results[t.id].reason).slice(0, 200)}${results[t.id].workdir ? ` — worktree kept, it holds work: ${results[t.id].workdir}` : ''}`))] : []),
   `Waiting (${waiting.length}):`, ...waiting.map((t) => line(t, t.blockedBy.some((b) => state[b] !== DONE)
@@ -1093,13 +1104,13 @@ const brief = [
   ...(finalReview ? [`Final review: code ${finalReview.code.approved ? 'APPROVED' : 'REJECTED'} · spec ${finalReview.spec.approved ? 'APPROVED' : 'REJECTED'} over ${read.head}..HEAD`] : []),
   `Decisions for you (${decisions.length}):`, ...decisions.map((d) => `- ${d}`),
 ].join('\n')
-const allDone = !stuck.length && !notRun.length && !waiting.length && finalReview?.code.approved && finalReview?.spec.approved
+const allDone = !stuck.length && !notRun.length && !waiting.length && (landed.length ? finalReview?.code.approved && finalReview?.spec.approved : already.length > 0)
 
 return {
   plan, brief, finalReview,
   tickets: tickets.map((t) => ({ id: t.id, title: t.title, status: state[t.id], ...(results[t.id] ? { hash: results[t.id].hash ?? null, reason: results[t.id].reason ?? null, workdir: results[t.id].workdir ?? null, axes: results[t.id].axes ?? results[t.id].run?.axes ?? null } : {}) })),
   handoff: allDone
-    ? { status: 'complete', summary: `${landed.length} ticket(s) landed; final review approved on both axes`, evidence: landed.map((t) => `${t.id} merged ${results[t.id].hash}`) }
+    ? { status: 'complete', summary: landed.length ? `${landed.length} ticket(s) landed; final review approved on both axes` : `nothing left to do: ${already.length} ticket(s) had already landed`, evidence: landed.map((t) => `${t.id} merged ${results[t.id].hash}`) }
     : { status: 'blocked', summary: `${landed.length} landed, ${stuck.length} blocked, ${waiting.length} waiting${notRun.length ? `, ${notRun.length} not started` : ''}`, evidence: landed.map((t) => `${t.id} merged ${results[t.id].hash}`), blocker: decisions.join(' · ') || 'see the brief' },
   nextStep: allDone ? `Read the brief; ${read.branch} holds the merged work` : 'Read the brief: each decision names what blocks it',
 }
