@@ -4,6 +4,21 @@ Every change to the harness that an operator can notice, newest first. Each entr
 not how it is built. Minor internal fixes live in the commits; they make the list only when they
 change behavior.
 
+## 2026-12-01 · A ticket can ask for its own reviewer, and every seat takes an effort (loops 1.12.0)
+
+Kandelio went into economy mode mid-sprint (reviewer on sonnet, implementer at medium effort) while six of its
+tickets build the multi-tenant isolation, RLS and OAuth that guard lawyers' data. A run had one line-up for every
+ticket, so the choice was paying for a strong reviewer everywhere or accepting a weaker one on the tickets where a
+miss leaks client data.
+
+- **`Models:` in a ticket.** A line such as `Models: reviewer=opus` in a ticket file overrides the run's line-up for
+  that ticket only (seats: scout, analyst, implementer, reviewer, spec, preflight, commit). The rest of the run keeps
+  its own models.
+- **`efforts` in the config.** `{ scout: 'high', analyst: 'high', implementer: 'medium', reviewer: 'xhigh', … }` sets
+  each seat's reasoning effort. It is merged over `economy`'s implementer=medium; without it nothing changes.
+
+Made from the Kandelio session of 2026-12-01 (see `docs/harness-dev/from-projects/2026-12-01-kandelio-ticket-models.md`).
+
 ## 2026-11-29 · The wrapper template no longer turns a project's lint red (audit 3.2.1, loops 1.11.3)
 
 The skill folder is copied whole into a project for Pi, Cursor and Antigravity (`.pi/skills/`, `.cursor/skills/`,

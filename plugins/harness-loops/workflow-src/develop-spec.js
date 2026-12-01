@@ -71,6 +71,7 @@ const READ_SCHEMA = {
           blockedBy: { type: 'array', items: { type: 'string' } },
           migration: { type: 'boolean' },
           seams: { type: 'array', items: { type: 'string' } },
+          models: { type: 'string' },
         },
       },
     },
@@ -90,6 +91,7 @@ Then read every .md file in ${TICKETS} and return one entry per ticket:
 - blockedBy: the ids on the \`Blocked by:\` line ("None" or an empty line → [])
 - migration: true only when the ticket says it adds a database migration
 - seams: every line under a "Seams" heading, verbatim, up to the next heading ([] when there is none)
+- models: the value of a \`Models:\` line, verbatim (e.g. "reviewer=opus, analyst=opus"); "" when there is none
 If the folder does not exist or holds no ticket, error=<why> and tickets=[].`,
   { model: cfg.models?.scout ?? 'sonnet', label: 'read', phase: 'Read', schema: READ_SCHEMA }
 )
@@ -244,6 +246,10 @@ const MERGE_SCHEMA = {
 let queue = Promise.resolve()
 const serial = (fn) => { const p = queue.then(fn); queue = p.catch(() => {}); return p }
 const ticketPath = (t) => `${TICKETS}/${t.file}`
+// `Models: reviewer=opus, analyst=opus` → { reviewer: 'opus', analyst: 'opus' }. Unknown seats are ignored.
+const SEATS = ['scout', 'analyst', 'implementer', 'reviewer', 'spec', 'preflight', 'commit']
+const ticketModels = (line) => Object.fromEntries(String(line ?? '').split(/[,;]/)
+  .map((kv) => kv.split('=').map((x) => x.trim())).filter(([k, v]) => SEATS.includes(k) && v))
 const statusLine = (t, status, comment) => `In ${read.root}, edit ${ticketPath(t)}: set the \`Status:\` line to ${status}, and append under
 \`## Comments\` (create the heading at the end if missing) one line "- <today's date, YYYY-MM-DD>: ${comment}", in ${language}.
 Then \`git add -- ${q(ticketPath(t))}\` and \`git commit -m ${q(`chore(tickets): ${t.id} ${status}`)}\` — stage that file by name only.`
@@ -337,7 +343,10 @@ fresh=true when step 2 created the worktree on a new branch; false when the dire
   const res = await developPhase(
     { ...base,
       task: `Implement ticket ${t.id} — ${t.title}. The ticket is ${ticketPath(t)}: read it whole (problem, what to do, acceptance criteria, out of scope). Its acceptance criteria are the spec; do only what it asks.`,
-      seams: t.seams.length ? t.seams : undefined, workdir, commit: true, doneStep: undefined },
+      seams: t.seams.length ? t.seams : undefined, workdir, commit: true, doneStep: undefined,
+      // A ticket's `Models:` line (e.g. `Models: reviewer=opus`) overrides the run's line-up for that ticket only:
+      // a security-critical ticket can buy a stronger reviewer while the rest of the run stays in economy.
+      models: { ...(base.models ?? {}), ...ticketModels(t.models) } },
     (prompt, o) => agent(prompt, { ...o, label: `${t.id}:${o.label}`, phase: `Ticket ${t.id}` }),
     (m) => log(`[${t.id}] ${m}`),
     () => {}
