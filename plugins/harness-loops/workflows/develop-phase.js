@@ -28,6 +28,8 @@ export const meta = {
 //   lang            deliverable language: 'en' | 'fr' | 'es' | … — the commit message is written in it
 //   models          { scout, analyst, implementer, reviewer, spec, preflight, commit } — the line-up (Step 4a)
 //   analystModel, reviewerModel   per-run shortcuts for models.analyst / models.reviewer
+//   efforts         { scout, analyst, implementer, reviewer, spec, preflight, commit } — reasoning effort per seat
+//                   (low · medium · high · xhigh · max); merged over economy's implementer=medium
 //   agentTypes      { scout, analyst, implementer, reviewer, spec } — subagent types to run each seat as
 //   seams           the public interfaces the tests exercise. Unset: the analyst proposes them and the run goes on.
 //                   'propose': the run stops after the analyst and returns them, for the human to agree once.
@@ -80,7 +82,8 @@ if (cfg.analystModel) MODELS.analyst = cfg.analystModel
 if (cfg.reviewerModel) MODELS.reviewer = cfg.reviewerModel
 const TYPES = cfg.agentTypes ?? {}
 const ECONOMY = cfg.economy === true
-const EFFORT = ECONOMY ? { implementer: 'medium' } : {}
+// economy sets the implementer at medium; a project's `efforts` ({ scout: 'high', analyst: 'high', … }) wins over it.
+const EFFORT = { ...(ECONOMY ? { implementer: 'medium' } : {}), ...(cfg.efforts ?? {}) }
 const seat = (name, extra) => ({ model: MODELS[name], ...(EFFORT[name] ? { effort: EFFORT[name] } : {}), ...(TYPES[name] ? { agentType: TYPES[name] } : {}), ...extra })
 
 const prdHint = cfg.prd ?? (cfg.phase ? `docs/prd/prd-phase-${cfg.phase}-*.md` : 'the active phase in TASKS.md or equivalent')
