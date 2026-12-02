@@ -8,7 +8,7 @@
 
 ## Abstract
 
-`harness-audit` is a system for auditing and installing an agent harness in AI-agent repositories. Unlike traditional static-audit approaches, it produces an **executable rubric** — a set of command-verifiable criteria — that serves as the convergence target for an autonomous implement-and-verify loop. The system operates over four structural pillars (harness in code, role separation, automatic verification, loop design) and integrates **role-differentiated model selection**, progressive memory M1→M5, and independent adversarial verification. On Pi it adds two pieces the loop alone cannot give: **confirmed mission routing** (the harness classifies each incoming task — chat answer, feature loop, ticket-wave plan, or design — and asks before switching models or launching any loop) and **waves** (`develop-spec`), which works a dependency graph of tickets without a human between them, keeping only two checkpoints on the approval side. The working hypothesis is that separating the implementer from the verifier materially raises code-review accuracy and lowers false positives. The specific figures cited below (~62% → ~89% accuracy; ~28% → ~7% false positives) are **directional, illustrative targets — not yet independently reproduced in this project**, and do not come from a published Anthropic benchmark. A reproducible in-house A/B is planned (see §8.1 Reproducibility / `benchmarks/`, pending). Until then, read them as expected direction, not measurement.
+`harness-audit` is a system for auditing and installing an agent harness in AI-agent repositories. Unlike traditional static-audit approaches, it produces an **executable rubric** — a set of command-verifiable criteria — that serves as the convergence target for an autonomous implement-and-verify loop. The system operates over four structural pillars (harness in code, role separation, automatic verification, loop design) and integrates **role-differentiated model selection**, progressive memory M1→M5, and independent adversarial verification. On Pi it adds two pieces the loop alone cannot give: **confirmed mission routing** (the harness classifies each incoming task — chat answer, feature loop, ticket-wave plan, or design — and asks before switching models or launching any loop) and **waves** (`develop-spec`), which works a dependency graph of tickets without a human between them, keeping only two checkpoints on the approval side. The working hypothesis is that separating the implementer from the verifier materially raises code-review accuracy and lowers false positives. The specific figures cited below (~62% → ~89% accuracy; ~28% → ~7% false positives) are **directional, illustrative targets — not yet independently reproduced in this project**, and do not come from a published Anthropic benchmark. A reproducible in-house A/B is planned (see §8.1 Reproducibility / `benchmarks/`, pending). Until then, read them as expected direction, not measurement. §4 documents the model line-ups actually used in production (OpenCode Go quota, Pi, Claude Code), §5.6 documents the reports the system now produces — growth-edge cards, the weekly panel, coach notes, gate statistics — each with its own suggestions for improvement.
 
 ---
 
@@ -200,13 +200,16 @@ The model assignment is a role/cost-fit heuristic (pending validation by the A/B
 
 | Role | Model class | Justification |
 |------|-------------|---------------|
-| **Orchestrator** | Mythos tier (e.g. Fable 5) | Designs the loop, owns the rubric, manages memory across sessions |
-| **Implementer** | workhorse frontier tier (e.g. Opus 4.8) | Strong code generation at sustainable cost for the bulk of the work |
-| **Reviewer** | Mythos tier (e.g. Fable 5) | Higher adversarial accuracy than self-critique (~89% vs ~62%: illustrative target, pending measurement) — and deliberately a *different family* than the implementer: cross-family review reduces shared blind spots. The premium cost is amortized by every FAIL caught before merge |
-| **Preflight checks** | mid/fast tier (e.g. Sonnet 5) | Command execution + result parsing; low cost per iteration |
-| **Security review (critical phase)** | Mythos tier, extended thinking | Extended reasoning for threat-model and prompt-injection analysis |
+| **Scout** | fast/cheap tier, read-only | Reads the repo (code graph first when one exists) and returns a ≤ 400-word brief, so the expensive seats never re-derive the layout |
+| **Analyst / architect** | workhorse tier | Turns the brief into a plan whose `SEAMS:` block names the public interfaces the tests exercise; a `BLOCKER:` line stops the run before the implementer spends a token |
+| **Implementer** | workhorse frontier tier | Strong code generation at sustainable cost for the bulk of the work; works test-first, one seam at a time |
+| **Reviewer** | frontier tier, **different model family than the implementer** | Higher adversarial accuracy than self-critique (~89% vs ~62%: illustrative target, pending measurement). Cross-family review reduces shared blind spots. The premium cost is amortized by every FAIL caught before merge |
+| **Spec reviewer** | frontier tier, neither the implementer's nor the code reviewer's family | Receives task, PRD, plan and diff — never the code reviewer's verdict — and checks missing requirements, unrequested behaviour, wrong implementations |
+| **Preflight / scorer / critics** | mid tier | Command execution, result parsing, rubric grading; low cost per iteration |
+| **Security review (critical phase)** | frontier tier, extended thinking | Extended reasoning for threat-model and prompt-injection analysis |
 
-The reviewer at premium tier costs more per iteration, but every FAIL it catches avoids a regression that would cost N times more to debug later. The ROI is positive by design. Model *classes* matter more than specific names — the lineup in parentheses is current as of mid-2026 and will rotate; substitute the equivalent tier in whatever harness you run.
+The reviewer at premium tier costs more per iteration, but every FAIL it catches avoids a regression that would cost N times more to debug later. The ROI is positive by design. Model *classes* matter more than specific names: the line-up is resolved at run time from one `model-lineup.json` (§4.4), rotated by a daily advisor, and deliberately **not** pinned to any vendor's catalogue.
+
 
 ### 4.2 The Convergence Loop
 
@@ -217,11 +220,11 @@ args: { task, phase?, maxIter? }
 
 LOOP (until maxIter=5 or approved=true):
 │
-├── IMPLEMENT [workhorse tier, e.g. Opus]
+├── IMPLEMENT [workhorse tier — the implementer seat of the line-up]
 │   Reads: memory/ → phase PRD → harness-rubric.md → implementer.md
 │   Executes the task + lists modified files
 │
-├── REVIEW [Mythos tier, e.g. Fable — different family, on purpose]
+├── REVIEW [frontier tier, different family than the implementer — on purpose]
 │   Receives: ONLY the implementer's report (artifact)
 │   Reads: harness-rubric.md + reviewer.md
 │   Emits: [PASS|FAIL] per criterion → APPROVED | REJECTED
@@ -229,7 +232,7 @@ LOOP (until maxIter=5 or approved=true):
 └── If REJECTED → correctionCtx = reviewer's reasons → back to IMPLEMENT
     If APPROVED → exit the loop
 
-PREFLIGHT [mid/fast tier, e.g. Sonnet]
+PREFLIGHT [mid tier — the preflight seat]
 │   Runs ./scripts/preflight.sh
 │   Reports exit code + failed check (if any)
 
@@ -246,6 +249,27 @@ The `correctionCtx` the implementer receives on iterations > 1 contains **the re
 If the implementer received the full reasoning, it could optimize to satisfy the reviewer rather than satisfy the criteria — a Goodhart's-Law game that would degrade the loop's quality.
 
 ---
+
+### 4.4 The Line-Up in Production
+
+One `model-lineup.json` resolves every seat→model assignment at run time, per harness. The file below is the operating line-up at the time of writing — concrete, current, and already one rotation old by the time you read this. The mechanism, not the ids, is the artifact:
+
+**OpenCode Go quota (the default harness)** — a subscription seat is not a per-token seat: the advisor scores these models without a per-token price, and an outsider has to be about one standard deviation better to take a chair.
+
+| Seat | Model |
+|------|-------|
+| scout | `mimo-v2.6-flash` |
+| architect | `grok-4.7` |
+| implementer | `kimi-k2.7-code` |
+| reviewer | `mimo-v2.6-pro` — Moonshot implements, Xiaomi reviews: families apart (D25a) |
+| judge | `deepseek-v4-pro` |
+| critic / scorer / preflight / orchestrator | `qwen3.8-max` · `glm-5.3-flash` · `deepseek-v4.1-flash` · `glm-5.3-flash` |
+
+**Pi** — the same seats on a different quota: `deepseek-v4-pro` for architect, implementer and judge; `deepseek-flash` for scout, reviewer, critics and preflight.
+
+**Claude Code** — Claude-tier defaults (haiku for the scout, sonnet for orchestrator/preflight/critics, opus for the implementer, fable for reviewer and architect), with the same D25a independence gate enforced at run time.
+
+**Rotation.** Catalogs rot in both directions — ids die without notice, better or cheaper models appear unannounced. The daily advisor (rankings from Artificial Analysis, LMArena, SWE-bench, OpenRouter × price × data policy, computed in code with **zero LLM calls**) keeps the candidates fresh and reports who it prefers and why. It only ever *suggests*: nothing is applied except through `/line-up advise`, and a provider that retains prompts is never suggested for a role that sees code. The mission router reads the saved line-up, never an unreviewed suggestion.
 
 ## 5. The Audit Process
 
@@ -326,6 +350,7 @@ None of this is aspirational — every loop in the table above has at least one 
 it occupies in the README's catalog; see that catalog for what "recorded" means and which run backs which
 loop.
 
+
 ### 5.4 Confirmed Mission Routing — the front door
 
 Two mechanisms sit above the loop catalog and qualify how loops start and how many run at once.
@@ -357,7 +382,40 @@ no third checkpoint invented between them.
 
 ---
 
+### 5.6 The Reports — the loop that closes on the operator
+
+The loops above converge on artifacts. Two reports converge on the *driving* — the only variable
+no artifact loop touches — and a third page answers the question the harness must survive: **is
+any of this helping?**
+
+**`/session-review` (Loop 6).** It reads the transcripts Claude Code already writes on disk, counts
+what recurs (a script, not a context window), then spends **one** agent pass on the sampled top-N
+to say what the recurrence means. Its output is **growth-edge cards, each with a suggestion**: the
+prompt you keep retyping (make it a skill), the correction you keep issuing (make it an `AGENTS.md`
+rule), the dispatch you keep doing by hand (make it a dispatch criterion). Its outputs are the
+other loops' inputs — the learning loop's eval task, the rules the next session reads first. It
+**proposes and never applies**: you promote, same contract the reviewer has with `AGENTS.md`.
+Recorded: a real 30-day run over 27 sessions / 165 human prompts — 5 cards, each with a verbatim
+quote and an event-deduplicated count. Nothing leaves the machine: no upload, no account, no proxy.
+
+**`harness-panel` and the coach.** One page, built weekly from files already on the machine, that
+takes a minute to read: what the gate caught, why waves tickets landed or blocked, how parallel
+your plans are, how you prompt, which skills you used and which commands you never ran, and one
+proposal for the week. It counts and never quotes a prompt, costs no tokens, and makes no network
+request unless you ask. With `"coach": true`, one background agent a week reads the moments you
+pushed back and writes three to six observations about how you work, **each with the rule to
+paste**; the panel marks a rule Applied once its text is in `CLAUDE.md`, and the next edition
+reports what happened after. A report that finds no evidence prints nothing — the count of rules
+that stayed silent is printed instead of a reassuring card.
+
+**`gate-stats`.** Every run of a project's gate is one local line — project, green or red, attempt,
+seconds — so the harness can answer its own hardest question with numbers: how many turns did the
+gate stop on a failing tree, and how many got fixed before the turn ended. Counting is what made
+the waves fixes of §5.5 possible (41 runs, ~30 of 36 blocked tickets were plumbing): a harness
+that records nothing cannot improve itself.
+
 ## 6. System Properties
+
 
 ### 6.1 Multi-Harness Portability
 
@@ -392,6 +450,16 @@ The orchestrator evaluates it → if valid, adds it to AGENTS.md as [VERIFIED]
 This implements the M5 (Consult) step of progressive memory: rules distilled from earlier sessions are consulted systematically before acting in future ones. The harness learns from every project it is installed in.
 
 ---
+
+### 6.4 Skills Improve by Measurement, PRDs by Design
+
+Two mechanisms the line-up makes ordinary. **Skill improvement with proof** (`/skill-loop`): the
+same eval task runs through two arms — with the skill and without — a blind judge on a different
+model family scores both on a fixed rubric, and an improver agent edits the skill using the gap;
+`LEARNINGS.md` inside the skill records what changed, why, and how to apply it. A skill stops being
+a document someone maintains and becomes a component with a test. **PRDs by design**: for complex
+work, the architect seat produces the PRD and the ticket folder — the same `Status:` / `Blocked by:`
+files §5.5 works — so the waves loop never runs on a plan that was not written against a spec.
 
 ## 7. Comparison with Alternative Approaches
 
