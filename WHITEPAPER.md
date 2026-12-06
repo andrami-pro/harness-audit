@@ -267,7 +267,12 @@ One `model-lineup.json` resolves every seat→model assignment at run time, per 
 
 **Pi** — the same seats on a different quota: `deepseek-v4-pro` for architect, implementer and judge; `deepseek-flash` for scout, reviewer, critics and preflight.
 
-**Claude Code** — Claude-tier defaults (haiku for the scout, sonnet for orchestrator/preflight/critics, opus for the implementer, fable for reviewer and architect), with the same D25a independence gate enforced at run time.
+**Claude Code** — Claude-tier defaults, with the same D25a independence gate enforced at run time:
+
+- scout: `haiku`
+- orchestrator, preflight, critics: `sonnet`
+- implementer: `opus`
+- reviewer, architect: `fable`
 
 **Rotation.** Catalogs rot in both directions — ids die without notice, better or cheaper models appear unannounced. The daily advisor (rankings from Artificial Analysis, LMArena, SWE-bench, OpenRouter × price × data policy, computed in code with **zero LLM calls**) keeps the candidates fresh and reports who it prefers and why. It only ever *suggests*: nothing is applied except through `/line-up advise`, and a provider that retains prompts is never suggested for a role that sees code. The mission router reads the saved line-up, never an unreviewed suggestion.
 

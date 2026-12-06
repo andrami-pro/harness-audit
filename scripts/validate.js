@@ -4500,6 +4500,8 @@ case "$HARNESS_SEAT" in
   scout) echo "brief: x" ;;
   analyst) echo "1. x" ;;
   implementer-*) echo "S $ID" >> "$FAKE_TRACE"; sleep 0.4
+    # Two tickets in flight that collide: 01 has to land first, whatever the machine's load, so 02 is the one that conflicts.
+    if [ -n "$FAKE_CONFLICT" ] && [ "$ID" != "01" ]; then sleep 2; fi
     if [ -n "$FAKE_CONFLICT" ]; then echo "$ID" > shared.txt; elif [ -f base2.txt ]; then echo "base2" > "t$ID.txt"; elif [ -f t01.txt ]; then echo "has01" > "t$ID.txt"; else echo "$ID" > "t$ID.txt"; fi
     echo "E $ID" >> "$FAKE_TRACE"; echo "t$ID.txt" ;;
   reviewer-*) printf '[PASS] a — x\\nAPROBADO\\n' ;;
