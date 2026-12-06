@@ -1,6 +1,6 @@
 # 06 — El CI de los 5 repos de producto en el runner del VPS
 
-Status: ready-for-agent
+Status: in-progress
 Blocked by: None
 
 Contexto común: `docs/harness-dev/coaching-2026-12-06.md` (chequeo y plan del 2026-12-06).
