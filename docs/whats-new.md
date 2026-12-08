@@ -4,6 +4,26 @@ Every change to the harness that an operator can notice, newest first. Each entr
 not how it is built. Minor internal fixes live in the commits; they make the list only when they
 change behavior.
 
+## 2026-12-08 · The panel shows what each ticket cost and whether its commit passed CI (guards 1.5.0)
+
+The check-up of 2026-12-06 found the panel blind to missions. They run in worktrees, which Claude Code files under
+another folder, so the panel said "no workflow runs". It also had no price for Opus 5.5, Fable 5.2 or Sonnet 5.5 and
+showed `n/a`. The A/B between the full harness and plain Opus needs one number above all: what a delivered ticket
+costs.
+
+- **Prices for the current models.** `loop-stats` prices Opus 5.5, Fable 5.2, Fable 5.1, Sonnet 5.5 and Haiku 5.5,
+  each with its own cache-read rate. The 5.x models read cache at 0.025x to 0.05x of input, not 0.1x.
+- **Worktrees count.** `loop-stats --project` and `--all` read `<project>--claude-worktrees-*` as part of the project.
+- **Three new blocks on the panel.** *Missions*: tickets a loop worked, approved, approved with every check run, and
+  green in CI. *Cost per ticket*: spend per approved, verified and CI-green ticket, the share that went into second
+  and later rounds, and the split by project. *CI by repository*: days with main red and minutes, from
+  `~/.claude/ci-log.ndjson`. `--ci-billing` adds this month's Actions minutes from `gh`.
+- **The headline figure** is the share of approved missions whose commit passed CI. It shows "no data" until ci-watch
+  (ticket 03) starts writing the CI log. It never guesses.
+
+A waves run lists every ticket in its folder, including those finished in earlier runs. A ticket counts only in the
+run where a seat worked on it, so it is never counted twice.
+
 ## 2026-12-01 · A ticket can ask for its own reviewer, and every seat takes an effort (loops 1.12.0)
 
 Kandelio went into economy mode mid-sprint (reviewer on sonnet, implementer at medium effort) while six of its

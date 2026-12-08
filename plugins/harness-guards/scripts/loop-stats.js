@@ -22,10 +22,16 @@ const os = require('node:os');
 // PARSE
 // ─────────────────────────────────────────────────────────────────────────────
 
-// USD per million tokens. Cache reads bill at 0.1x input, cache writes at 1.25x (5-minute TTL) and
-// 2x (1-hour TTL). A model id absent from this map renders `n/a` — an invented price is worse than
+// USD per million tokens. Cache reads bill at 0.1x input unless the model lists its own `cr` (the 5.x
+// line reads cache at 0.025x-0.05x), cache writes at 1.25x (5-minute TTL) and 2x (1-hour TTL).
+// Prices checked against Anthropic's model table on 2026-12-08. A model id absent from this map renders `n/a` — an invented price is worse than
 // no price in a dashboard whose whole claim is that it doesn't invent numbers.
 const PRICE_PER_MTOK = {
+  'claude-opus-5-5': { in: 4, out: 20, cr: 0.2 },
+  'claude-fable-5-2': { in: 8, out: 40, cr: 0.2 },
+  'claude-fable-5-1': { in: 10, out: 50, cr: 0.25 },
+  'claude-sonnet-5-5': { in: 2, out: 10, cr: 0.1 },
+  'claude-haiku-5-5': { in: 0.1, out: 0.5, cr: 0.01 },
   'claude-opus-5': { in: 5, out: 25 },
   'claude-opus-4-8': { in: 5, out: 25 },
   'claude-opus-4-7': { in: 5, out: 25 },
@@ -53,6 +59,7 @@ const baseModel = (m) => String(m || 'unknown').replace(/\[[^\]]*\]$/, '').repla
 // are returned, realpath first, so `--project <path>` finds the directory either way. A value that
 // already looks like a slug (leading dash, no slash) is passed through untouched.
 const slugOf = (p) => p.replace(/[/.]/g, '-');
+const WORKTREE_MARK = '--claude-worktrees-';
 function slugCandidates(p) {
   if (!p) return [];
   // No separator means it is already a directory name under --root (`demo`, `-home-user-repo`),
@@ -194,7 +201,7 @@ function priceFor(model, ts) {
 
 function costOf(price, u) {
   if (!price) return null;
-  return (u.in * price.in + u.out * price.out + u.cacheRead * price.in * 0.1
+  return (u.in * price.in + u.out * price.out + u.cacheRead * (price.cr != null ? price.cr : price.in * 0.1)
     + u.cw5 * price.in * 1.25 + u.cw1 * price.in * 2) / 1e6;
 }
 
@@ -473,6 +480,65 @@ function parseWorkflows(sessionDir) {
     });
   }
   return { runs, turns };
+}
+
+// MISSIONS — one row per ticket a loop worked, read from the run record (workflows/wf_<id>.json) and
+// priced from the transcripts of the agents that ran it. A develop-phase run is one ticket; a waves run
+// (develop-spec, or a develop-phase wrapper handed `tickets`) lists its tickets in result.tickets and
+// labels each seat `<id>:<role>:iter<n>`, which is how its cost is split per ticket and per round.
+// A run that recorded no verdict (a plan, a crash) is not a ticket and is left out, and so is a
+// develop-phase run with no seat transcript (nothing ran, or the transcripts were cleaned up).
+//   approved: the loop's own verdict.  verified: approved AND the checks ran without skips — a pass the
+//   preflight could not certify counts as approved, never as verified.  commit: what CI is matched on.
+const UNVERIFIED = /NOT VERIFIED|not independently certified|Preflight skipped/i;
+const WORKED = new Set(['done', 'landed', 'blocked', 'failed', 'rejected']);
+function missionsOf(sessionDir) {
+  const out = [];
+  const wfRoot = path.join(sessionDir, 'subagents', 'workflows');
+  for (const f of ls(path.join(sessionDir, 'workflows')).filter((n) => /^wf_.*\.json$/.test(n))) {
+    const record = readJson(path.join(sessionDir, 'workflows', f)) || {};
+    const r = record.result;
+    if (!r || typeof r !== 'object') continue;
+    const wfId = f.replace(/\.json$/, '');
+    const labelOf = new Map((record.workflowProgress || []).filter((x) => x && x.type === 'workflow_agent').map((x) => [x.agentId, x.label || '']));
+    const seats = [];
+    for (const a of ls(path.join(wfRoot, wfId)).filter((n) => /^agent-.*\.jsonl$/.test(n))) {
+      const id = a.slice(6, -6);
+      const label = labelOf.get(id) || '';
+      let cost = 0; let tokens = 0; let priced = true;
+      for (const t of parseAgentFile(path.join(wfRoot, wfId, a), 'seat')) {
+        const c = costOf(priceFor(baseModel(t.model), t.ts), t.usage);
+        if (c === null) priced = false; else cost += c;
+        tokens += t.usage.tokens;
+      }
+      const m = /^(?:([^:]+):)?([a-z-]+)(?::iter(\d+))?$/.exec(label) || [];
+      seats.push({ ticket: m[1] || null, role: m[2] || label, round: m[3] ? Number(m[3]) : null, cost, tokens, priced });
+    }
+    const at = record.timestamp || (record.startTime ? new Date(record.startTime).toISOString() : null);
+    const sum = (xs) => ({
+      costUsd: xs.reduce((n, x) => n + x.cost, 0), tokens: xs.reduce((n, x) => n + x.tokens, 0), priced: xs.every((x) => x.priced),
+      rounds: Math.max(0, ...xs.map((x) => x.round || 0)) || null,
+      costByRound: xs.reduce((o, x) => { if (x.round) o[x.round] = (o[x.round] || 0) + x.cost; return o; }, {}),
+    });
+    const base = { runId: wfId, workflow: record.workflowName || null, at, durationMs: num(record.durationMs) || null };
+    if (Array.isArray(r.tickets)) {
+      for (const t of r.tickets) {
+        if (!t || !WORKED.has(String(t.status))) continue;
+        // A waves run lists every ticket of the folder, those finished in an earlier run included. Only a
+        // ticket some seat of THIS run worked on belongs to it; the rest were counted where they ran.
+        const mine = seats.filter((x) => x.ticket === String(t.id));
+        if (!mine.length) continue;
+        const done = t.status === 'done' || t.status === 'landed';
+        out.push({ ...base, ticket: String(t.id), approved: done, verified: done && !UNVERIFIED.test(String(t.reason || '')),
+          commit: t.hash || null, ...sum(mine) });
+      }
+    } else if (typeof r.approved === 'boolean' && seats.length) {
+      out.push({ ...base, ticket: null, approved: r.approved, verified: r.approved && r.preflightPassed === true,
+        commit: (r.commit && (r.commit.sha || r.commit.hash || (typeof r.commit === 'string' ? r.commit : null))) || null,
+        ...sum(seats), rounds: num(r.iterations) || sum(seats).rounds });
+    }
+  }
+  return out;
 }
 
 // D17 — a "saving" exists only where a counterfactual was actually measured. Exactly three sources
@@ -1370,14 +1436,16 @@ function aggregate(args) {
     throw new Error(`no telemetry under ${args.root} — tried: ${candidates.join(', ')}\navailable:\n  ${available.join('\n  ') || '(none)'}`);
   }
   args.project = found;
-  const projectDir = path.join(args.root, found);
-
-  const sessions = ls(projectDir).filter((f) => f.endsWith('.jsonl')).map((f) => f.replace(/\.jsonl$/, ''));
+  // A mission run in a git worktree lands under its own slug, `<project>--claude-worktrees-<name>`.
+  // It is the same project's work, so those directories are read as part of it.
+  const dirs = [found, ...ls(args.root).filter((d) => d.startsWith(`${found}${WORKTREE_MARK}`))];
+  const sessionRefs = dirs.flatMap((dir) => ls(path.join(args.root, dir))
+    .filter((f) => f.endsWith('.jsonl')).map((f) => [path.join(args.root, dir), f.replace(/\.jsonl$/, '')]));
   let turns = [];
   let prompts = [];
   let workflows = [];
   const events = [];
-  for (const id of sessions) {
+  for (const [projectDir, id] of sessionRefs) {
     const s = parseSession(projectDir, id);
     turns = turns.concat(s.turns);
     prompts = prompts.concat(s.prompts);
@@ -1582,9 +1650,11 @@ function buildCaught(src) {
 // Every project this machine has telemetry for. A slug that cannot be read is a row in
 // `failedProjects`, never an abort: one corrupt project must not cost you the other thirty-five.
 function aggregateAll(args) {
-  const slugs = ls(args.root).filter((d) => !d.startsWith('.') && !d.startsWith('-tmp-'))
-    .filter((d) => { try { return fs.statSync(path.join(args.root, d)).isDirectory(); } catch { return false; } })
-    .sort();
+  const all = ls(args.root).filter((d) => !d.startsWith('.') && !d.startsWith('-tmp-'))
+    .filter((d) => { try { return fs.statSync(path.join(args.root, d)).isDirectory(); } catch { return false; } });
+  // A worktree's directory is read with its parent project (see aggregate); it stands alone only when the
+  // parent has no directory of its own.
+  const slugs = all.filter((d) => !d.includes(WORKTREE_MARK) || !all.includes(d.slice(0, d.indexOf(WORKTREE_MARK)))).sort();
 
   const projects = [];
   const failed = [];
@@ -2995,6 +3065,7 @@ function main() {
 if (require.main === module) main();
 
 module.exports = {
+  PRICE_PER_MTOK, priceFor, costOf, usageOf, baseModel, WORKTREE_MARK, missionsOf,
   slugCandidates, promptText, parseArgs, aggregate, aggregateAll, briefOf, BRIEF_KEYS,
   evaluateCards, parseReviewCards, RULES, renderAnsi, renderHtml, inventorySkills,
 };

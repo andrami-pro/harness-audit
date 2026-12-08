@@ -1183,6 +1183,68 @@ check('harness-panel counts from local files, quotes no prompt, and makes no net
   }
 });
 
+// Missions are the A/B's meter: what a ticket cost, per round, and whether its commit passed CI. Asserted on a fixture
+// small enough to price by hand: every seat bills 1M input + 1M cache-read tokens on claude-opus-5-5 = $4.20.
+//
+// Negative controls (2026-12-08, each applied, observed, reverted — all exit 1):
+//   cache reads billed at 0.1x input instead of the model's own `cr` ... "a seat is mispriced"
+//   the carried-over ticket counted (no `mine.length` guard) ......... "the panel miscounts the missions"
+//   worktree directories not read ................................... "the panel miscounts the missions"
+//   a ticket approved with skipped checks counted as verified ........ "the panel miscounts the missions"
+check('missions: a ticket is priced from its seats, counted once, and matched to CI by its commit', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-missions-'));
+  try {
+    const now = new Date().toISOString();
+    const usage = { input_tokens: 1000000, output_tokens: 0, cache_read_input_tokens: 1000000, cache_creation_input_tokens: 0 };
+    const seat = JSON.stringify({ type: 'assistant', timestamp: now, message: { id: 'm', model: 'claude-opus-5-5', role: 'assistant', content: [], usage } }) + '\n';
+    // run: a project dir, a session, a run record, and one transcript per seat label.
+    const run = (projDir, session, wfId, result, labels) => {
+      const s = path.join(projDir, session);
+      fs.mkdirSync(path.join(s, 'workflows'), { recursive: true });
+      fs.mkdirSync(path.join(s, 'subagents', 'workflows', wfId), { recursive: true });
+      fs.writeFileSync(path.join(projDir, `${session}.jsonl`), '');
+      const progress = labels.map((label, i) => ({ type: 'workflow_agent', agentId: `${wfId}a${i}`, label }));
+      fs.writeFileSync(path.join(s, 'workflows', `${wfId}.json`), JSON.stringify({ workflowName: 'develop-phase', timestamp: now, durationMs: 1000, result, workflowProgress: progress }));
+      for (const p of progress) fs.writeFileSync(path.join(s, 'subagents', 'workflows', wfId, `agent-${p.agentId}.jsonl`), seat);
+    };
+    const projects = path.join(tmp, 'projects');
+    const app = path.join(projects, '-home-demo-app');
+    // 1. a develop-phase ticket: approved, checks ran, commit abc123, two rounds (3 seats = $12.60, round 2 = $4.20).
+    run(app, 's1', 'wf_one', { approved: true, preflightPassed: true, iterations: 2, commit: 'abc123' }, ['impl:iter1', 'review:iter1', 'impl:iter2']);
+    // 2. a waves run in a worktree: ticket 01 worked and approved but its checks were skipped; ticket 02 is carried
+    //    over from an earlier run (no seat here) and must not be counted again.
+    run(path.join(projects, '-home-demo-app--claude-worktrees-w1'), 's2', 'wf_two', { tickets: [
+      { id: '01', status: 'done', hash: 'def456', reason: 'Preflight skipped checks outside allowSkipped' },
+      { id: '02', status: 'done', hash: 'aaa111' },
+    ] }, ['01:impl:iter1']);
+    // 3. a run that recorded no verdict: not a ticket.
+    run(app, 's3', 'wf_plan', { plan: { waves: [] } }, ['analyst']);
+    const ciLog = path.join(tmp, 'ci.ndjson');
+    fs.writeFileSync(ciLog, [
+      { ts: now, repo: 'app', branch: 'main', sha: 'abc123ffff', conclusion: 'success', minutes: 3 },
+      { ts: now, repo: 'app', branch: 'main', sha: 'def456ffff', conclusion: 'failure', minutes: 4 },
+    ].map((r) => JSON.stringify(r)).join('\n') + '\n');
+
+    const L = require(path.join(ROOT, 'plugins/harness-guards/scripts/loop-stats.js'));
+    const one = L.missionsOf(path.join(app, 's1'))[0];
+    if (!one || Math.abs(one.costUsd - 12.6) > 1e-9 || Math.abs(one.costByRound[2] - 4.2) > 1e-9) throw new Error(`a seat is mispriced: cache reads on claude-opus-5-5 bill at $0.20/MTok, not 0.1x input (got ${one && one.costUsd})`);
+
+    const env = { PATH: process.env.PATH, HOME: tmp, HARNESS_PROJECTS_DIR: projects, HARNESS_GATE_LOG: path.join(tmp, 'none'), HARNESS_CI_LOG: ciLog };
+    const script = path.join(ROOT, 'plugins/harness-guards/scripts/harness-panel.js');
+    const m = JSON.parse(execFileSync('node', [script, '--json'], { env, encoding: 'utf8' })).missions;
+    const got = [m.tickets, m.approved, m.verified, m.ciChecked, m.ciGreen, m.greenPct, m.spentUsd, m.reworkPct, m.perGreen];
+    const want = [2, 2, 1, 2, 1, 50, 16.8, 25, 16.8];
+    if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`the panel miscounts the missions: a carried-over ticket counted, a worktree not read, or a skipped check counted as verified (got ${JSON.stringify(got)})`);
+    const out = path.join(tmp, 'p.html');
+    execFileSync('node', [script, '--out', out, '--lang', 'es'], { env, encoding: 'utf8' });
+    const html = fs.readFileSync(out, 'utf8');
+    if (!html.includes('Misiones aprobadas cuyo commit pasó el CI') || !html.includes('CI por repositorio') || !html.includes('Coste por ticket')) throw new Error('the page lacks the missions, CI or cost block');
+    return 'seats priced by hand · carried-over ticket counted once · worktree read · skipped checks not verified · CI matched on a short sha';
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 // weekly-review is the invitation the first dashboard never had: it was shipped, and not opened once in two months.
 // It runs on every session start, so what matters is when it stays quiet, that it never calls a model on its own,
 // and that the part that costs tokens is off until the operator turns it on.
