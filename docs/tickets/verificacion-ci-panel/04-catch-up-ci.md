@@ -1,6 +1,6 @@
 # 04 — catch-up deja el CI en el VPS y la verificación sin saltos
 
-Status: ready-for-agent
+Status: done
 Blocked by: 03
 
 Contexto común: `docs/harness-dev/coaching-2026-12-06.md` (chequeo y plan del 2026-12-06).
@@ -19,3 +19,7 @@ Ampliar `plugins/harness-guards/commands/catch-up.md` (paso 4, CI) y lo que use:
 
 ## Criterios de aceptación
 - validate.js comprueba que el texto del comando nombra estas reglas; CHANGELOG del baseline explica qué trae.
+
+## Comments
+
+- 2026-12-09: hecho. Paso 4 de `/harness-guards:catch-up` reescrito (CI con al menos la misma gate, runner `vps`, workflows heredados manuales, gate que falla); baseline 2026.12.09, guards 1.8.0. validate.js 97/101 (4 sin correr: clave de API o private-terms.json). Revisión independiente: aprobada en la segunda vuelta. `install-runner.sh` no existe en este VPS: la ruta viene del ticket.
