@@ -108,7 +108,7 @@ advisor keeps the candidates fresh; its suggestions apply only through `/line-up
 | `block-no-verify` | `git commit/push --no-verify` — the pre-commit gate cannot be silently bypassed |
 | `repeat-tool-guard` | Nothing — it is advisory. After 3, 5 and 8 consecutive identical tool calls it reminds the model to re-read the last result and change approach; a human prompt resets the count |
 
-Eight more hooks (five with `harness-guards`, three with `harness-loops`). Only `project-gate` can hold a turn; the rest block nothing:
+Nine more hooks (six with `harness-guards`, three with `harness-loops`). Only `project-gate` can hold a turn; the rest block nothing:
 
 | Hook | Event | What it does |
 |---|---|---|
@@ -117,6 +117,7 @@ Eight more hooks (five with `harness-guards`, three with `harness-loops`). Only 
 | `quota-watch` | `SessionStart` | **Silent unless you name a quota snapshot** (`quotaFile` in `~/.claude/harness-weekly.json`). Says when the weekly quota runs ahead of the week and has the session propose economy mode; switches nothing itself |
 | `project-gate` | `Stop` | Runs the project's own gate (`.claude/verify.sh`, else the `preflight` script) when the tree changed. On red the agent is sent back, once per reply, only where the gate has been green before. No gate, nothing runs |
 | `baseline-check` | `SessionStart` | Says when the project's harness baseline is behind and offers `/harness-guards:catch-up`. Keeps a copy of the baseline in `~/.claude/harness-baseline/` (and the Pi extension, when Pi is installed) |
+| `ci-watch` | `SessionStart`, `PostToolUse` | Reads `gh run list` for `main` of the repo `origin` names and says one line when it is red; logs each run to `~/.claude/ci-log.ndjson`. After a `git push` it notes the sha, without calling `gh`. No `gh`, no notice |
 | `prompt-router` | `UserPromptSubmit` | **Off unless a TypeSafe key is present.** Suggests which installed skill and which subagent tier fit the prompt, in one advisory line. Sends the first 1500 chars of the prompt — see [§Jev](plugins/harness-loops/README.md#jev--the-optional-system-one-classifier) |
 | `jev-nudge` | `SessionStart` | While no key is present, says once a day that Jev is off and names `bin/jev-setup`. Silent with a key |
 | `sync-workflows` | `SessionStart` | Keeps a copy of the global `develop-phase` loop in `~/.claude/harness/`, and in `.claude/harness/` (git-ignored) of each project that has a wrapper. Writes nothing else; says one line when a project's develop-phase is a fork or an older wrapper |

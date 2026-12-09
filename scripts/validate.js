@@ -102,7 +102,7 @@ const SPLIT = {
     skills: [],
     commands: ['catch-up', 'dashboard-harness', 'session-review'],
     agents: [],
-    hooks: ['baseline-check', 'block-no-verify', 'destructive-guard', 'loop-telemetry', 'project-gate', 'quota-watch', 'repeat-tool-guard', 'secret-scan', 'weekly-review'],
+    hooks: ['baseline-check', 'block-no-verify', 'ci-watch', 'destructive-guard', 'loop-telemetry', 'project-gate', 'quota-watch', 'repeat-tool-guard', 'secret-scan', 'weekly-review'],
   },
 };
 // A module two plugins need ships in each of them, byte for byte; the first plugin listed holds the
@@ -175,6 +175,7 @@ function selfContainmentProblems(dir) {
 // folder and HOME set to a scratch dir (the telemetry hook writes under HOME, Jev reads its key there).
 const HOOK_PAYLOADS = {
   PreToolUse: 'pre-tool-use-bash-desc-1.json',
+  PostToolUse: 'post-tool-use-git-push.json',
   UserPromptSubmit: 'user-prompt-submit.json',
   SessionStart: 'session-start.json',
   Stop: 'stop.json',
@@ -242,7 +243,7 @@ check('each plugin is self-contained: copied alone, every path it names resolves
     }
   });
   const totals = Object.entries(union).map(([k, v]) => `${v.length} ${k}`).join(', ');
-  if (totals !== '1 skills, 7 commands, 7 agents, 12 hooks') throw new Error(`the three plugins ship ${totals}; expected 1 skills, 7 commands, 7 agents, 12 hooks (2.9.0's 6 commands and 7 hooks, sync-workflows, weekly-review, quota-watch, and the baseline: catch-up, baseline-check, project-gate)`);
+  if (totals !== '1 skills, 7 commands, 7 agents, 13 hooks') throw new Error(`the three plugins ship ${totals}; expected 1 skills, 7 commands, 7 agents, 13 hooks (2.9.0's 6 commands and 7 hooks, sync-workflows, weekly-review, quota-watch, the baseline: catch-up, baseline-check, project-gate, and ci-watch)`);
   return `${lines.join(' · ')} — union ${totals}`;
 });
 
@@ -1376,6 +1377,119 @@ check('quota-watch warns only when usage runs ahead of the week, economy mode en
   // An external reviewer runs through a relay seat (the scout tier), never as sonnet itself.
   if (r.external[1][0] === 'sonnet') throw new Error(`economy replaced an external reviewer the operator configured (got ${JSON.stringify(r.external)})`);
   return 'silent without a snapshot · threshold · stale snapshot ignored · once a day · proposes, never switches · ends at the reset · loop: reviewers → sonnet, implementer medium, D25a kept, external reviewer kept';
+});
+
+// ci-watch brings GitHub's verdict on main back into the session. It runs on every session start with the network
+// involved, so it must never block and never speak without cause: gh absent or failing is silence, a fork's gh is
+// pointed at origin with -R (without it, gh answers for the upstream), and the push hook never calls gh at all. The
+// log is a contract with the panel (ticket 05): exact keys, one record per repo+sha+workflow+conclusion.
+//
+// Negative controls (first two 2026-12-06, the rest 2026-12-09; each applied, observed, reverted — all exit 1):
+//   gh's error written to stderr ........ "gh is not installed: the hook must exit 0 and say nothing (… stderr "ci-watch: spawnSync … ENOENT")"
+//   the success test dropped ............ "main is green: the hook must exit 0 and say nothing (… "CI rojo en main: CI en eeeeeee, …")"
+//   dedup key without conclusion ........ "a rerun that turned a logged failure green was not logged as its own row (rows for that sha: failure)"
+//   verdict = newest run of any workflow  "a green workflow on the same push hid a red CI, or «desde» mixed workflows (got undefined)"
+//   `-C <dir>` ignored on push .......... "git -C <dir> push did not note <dir>'s repo and HEAD (got null)"
+check('ci-watch says when main is red, stays silent when green or when gh is absent, logs each run once, and notes the sha after a push', () => {
+  const script = path.join(ROOT, 'plugins/harness-guards/scripts/hooks/ci-watch.js');
+  const { parseOrigin } = require(script);
+  const origins = {
+    'git@github.com:o/r.git': 'o/r', 'git@github.com:o/r': 'o/r', 'https://github.com/o/r.git': 'o/r',
+    'https://github.com/o/r': 'o/r', 'ssh://git@github.com/o/r.git': 'o/r',
+    'git@gitlab.com:o/r.git': null, 'https://example.com/o/r.git': null, '/srv/repos/r': null, '': null,
+  };
+  for (const [url, want] of Object.entries(origins)) {
+    if (parseOrigin(url) !== want) throw new Error(`parseOrigin(${JSON.stringify(url)}) gave ${JSON.stringify(parseOrigin(url))}, expected ${JSON.stringify(want)}`);
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-ci-'));
+  try {
+    const repo = path.join(tmp, 'repo');
+    const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', stdio: 'pipe' }).trim();
+    fs.mkdirSync(repo);
+    git('init', '-q');
+    git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x');
+    git('remote', 'add', 'origin', 'git@github.com:o/r.git');
+    const logFile = path.join(tmp, 'ci-log.ndjson'), pendingFile = path.join(tmp, 'ci-pending.ndjson');
+    const ghArgs = path.join(tmp, 'gh-args'), ghOut = path.join(tmp, 'gh-out.json'), gh = path.join(tmp, 'gh');
+    fs.writeFileSync(gh, '#!/bin/sh\necho "$@" >> "$GH_ARGS"\n[ -n "$GH_FAIL" ] && { echo boom >&2; exit 1; }\ncat "$GH_OUT"\n', { mode: 0o755 });
+    const env = { PATH: process.env.PATH, HOME: tmp, HARNESS_CI_LOG: logFile, HARNESS_CI_PENDING: pendingFile, HARNESS_GH: gh, GH_ARGS: ghArgs, GH_OUT: ghOut };
+    const run = (payload, extra = {}) => {
+      const r = require('node:child_process').spawnSync('node', [script], { input: JSON.stringify(payload), env: { ...env, ...extra }, encoding: 'utf8' });
+      return { code: r.status, out: r.stdout, err: r.stderr };
+    };
+    const start = (cwd = repo) => ({ hook_event_name: 'SessionStart', source: 'startup', cwd });
+    const fixture = (name) => fs.copyFileSync(path.join(ROOT, 'scripts/fixtures/ci', `gh-run-list-${name}.json`), ghOut);
+
+    fixture('red');
+    const red = run(start());
+    if (red.code !== 0 || red.err) throw new Error(`a red main must not block the session (exit ${red.code}, stderr ${red.err.trim()})`);
+    const msg = JSON.parse(red.out || '{}').systemMessage;
+    if (msg !== 'CI rojo en main: CI en bbbbbbb, desde 2026-12-04') throw new Error(`the red notice is not the one line «CI rojo en main: <workflow> en <sha7>, desde <first red day>» (got ${JSON.stringify(msg)})`);
+    if (!fs.readFileSync(ghArgs, 'utf8').includes('run list -R o/r --branch main')) throw new Error(`gh was not pointed at origin with -R (called with ${fs.readFileSync(ghArgs, 'utf8').trim()})`);
+    const records = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+    const KEYS = 'ts,repo,branch,sha,workflow,conclusion,minutes';
+    const logged = records();
+    const bad = logged.find((r) => Object.keys(r).join() !== KEYS);
+    if (bad) throw new Error(`a CI log record does not have exactly the keys {${KEYS}} the panel reads (got ${JSON.stringify(bad)})`);
+    if (logged.length !== 4 || logged.some((r) => r.repo !== 'o/r' || r.branch !== 'main')) throw new Error(`the red fixture holds four completed runs on o/r main and one still running; the log has ${JSON.stringify(logged)}`);
+    const b = logged.find((r) => r.sha === 'b'.repeat(40));
+    if (!b || b.conclusion !== 'failure' || b.workflow !== 'CI' || b.minutes !== 4.5 || b.ts !== '2026-12-05T10:00:00Z') throw new Error(`the record of the failing run is wrong (got ${JSON.stringify(b)}; expected minutes 4.5 and ts = the run's start)`);
+    run(start());
+    if (records().length !== 4) throw new Error(`a second session start logged the same runs again (${records().length} records, expected 4)`);
+
+    const quiet = (why, r) => { if (r.code !== 0 || r.out || r.err) throw new Error(`${why}: the hook must exit 0 and say nothing (exit ${r.code}, stdout ${JSON.stringify(r.out)}, stderr ${JSON.stringify(r.err)})`); };
+    fixture('green');
+    quiet('main is green', run(start()));
+    if (records().length !== 5) throw new Error(`the green fixture adds one new run and repeats one already logged; the log has ${records().length} records, expected 5`);
+    // A rerun that turns the failing sha green gets its own row, so the panel (latest row per sha) reads it green.
+    const rerun = { conclusion: 'success', createdAt: '2026-12-05T10:00:00Z', headSha: 'b'.repeat(40), status: 'completed', updatedAt: '2026-12-05T11:00:00Z', workflowName: 'CI' };
+    fs.writeFileSync(ghOut, JSON.stringify([rerun]));
+    quiet('a rerun turned the failure green', run(start()));
+    const bRows = records().filter((r) => r.sha === 'b'.repeat(40)).map((r) => r.conclusion).join();
+    if (bRows !== 'failure,success') throw new Error(`a rerun that turned a logged failure green was not logged as its own row (rows for that sha: ${bRows})`);
+    // The verdict is per workflow: a green CodeQL on the same push does not hide a red CI, and «desde» is CI's own streak.
+    fs.writeFileSync(ghOut, JSON.stringify([
+      { conclusion: 'success', createdAt: '2026-12-07T10:00:01Z', headSha: 'f'.repeat(40), status: 'completed', updatedAt: '2026-12-07T10:05:00Z', workflowName: 'CodeQL' },
+      { conclusion: 'failure', createdAt: '2026-12-07T10:00:00Z', headSha: 'f'.repeat(40), status: 'completed', updatedAt: '2026-12-07T10:04:00Z', workflowName: 'CI' },
+      { conclusion: 'success', createdAt: '2026-12-06T10:00:01Z', headSha: 'e'.repeat(40), status: 'completed', updatedAt: '2026-12-06T10:03:00Z', workflowName: 'CodeQL' },
+      { conclusion: 'failure', createdAt: '2026-12-06T10:00:00Z', headSha: 'e'.repeat(40), status: 'completed', updatedAt: '2026-12-06T10:04:00Z', workflowName: 'CI' },
+      { conclusion: 'success', createdAt: '2026-12-05T10:00:00Z', headSha: 'd'.repeat(40), status: 'completed', updatedAt: '2026-12-05T10:04:00Z', workflowName: 'CI' },
+    ]));
+    const masked = JSON.parse(run(start()).out || '{}').systemMessage;
+    if (masked !== 'CI rojo en main: CI en fffffff, desde 2026-12-06') throw new Error(`a green workflow on the same push hid a red CI, or «desde» mixed workflows (got ${JSON.stringify(masked)})`);
+    fs.rmSync(logFile, { force: true });
+    quiet('gh is not installed', run(start(), { HARNESS_GH: path.join(tmp, 'no-such-gh') }));
+    quiet('gh fails', run(start(), { GH_FAIL: '1' }));
+    if (fs.existsSync(logFile)) throw new Error('with gh absent or failing the hook still wrote to the CI log');
+    fs.rmSync(ghArgs, { force: true });
+    git('remote', 'set-url', 'origin', 'git@gitlab.com:o/r.git');
+    quiet('origin is not on GitHub', run(start()));
+    quiet('the folder is not a git repo', run(start(tmp)));
+    if (fs.existsSync(ghArgs)) throw new Error('gh was called for a repo whose origin is not on GitHub');
+    git('remote', 'set-url', 'origin', 'https://github.com/o/r.git');
+
+    const head = git('rev-parse', 'HEAD');
+    const post = (command, cwd = repo) => ({ ...JSON.parse(read('scripts/fixtures/hooks/post-tool-use-git-push.json')), cwd, tool_input: { command } });
+    fs.rmSync(ghArgs, { force: true });
+    quiet('git status ran', run(post('git status')));
+    quiet('a commit message mentions git push', run(post('git commit -m "before git pushing"')));
+    if (fs.existsSync(pendingFile)) throw new Error('a Bash command that is not a git push noted a sha');
+    quiet('git push ran', run(post('npm test && git push -u origin feat/x')));
+    const pending = fs.existsSync(pendingFile) ? fs.readFileSync(pendingFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
+    if (pending.length !== 1 || pending[0].repo !== 'o/r' || pending[0].sha !== head || Object.keys(pending[0]).join() !== 'ts,repo,sha') throw new Error(`after a git push the HEAD sha was not noted as {ts,repo,sha} (got ${JSON.stringify(pending)}, HEAD ${head})`);
+    if (fs.existsSync(ghArgs)) throw new Error('the push hook called gh: it must never touch the network');
+    // `git -C <dir> push` from another folder notes <dir>'s repo and HEAD, not the session folder's.
+    fs.rmSync(pendingFile, { force: true });
+    quiet('git -C pushed another repo', run(post(`git -C ${repo} push`, tmp)));
+    const viaC = fs.existsSync(pendingFile) ? JSON.parse(fs.readFileSync(pendingFile, 'utf8').trim()) : null;
+    if (!viaC || viaC.repo !== 'o/r' || viaC.sha !== head) throw new Error(`git -C <dir> push did not note <dir>'s repo and HEAD (got ${JSON.stringify(viaC)})`);
+    fs.writeFileSync(ghOut, JSON.stringify([{ conclusion: 'success', createdAt: '2026-12-06T12:00:00Z', headSha: head, status: 'completed', updatedAt: '2026-12-06T12:01:00Z', workflowName: 'CI' }]));
+    quiet('the pushed sha came back green', run(start()));
+    if (fs.readFileSync(pendingFile, 'utf8').trim()) throw new Error('the next session start saw the pushed sha\'s result and left it pending');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  return 'parseOrigin · red notice with streak start · log keys + no duplicates · silent on green, gh absent, gh failing, non-GitHub origin · push notes HEAD without gh · next start clears it';
 });
 
 check('dashboard-harness runs the script and never parses transcripts itself', () => {
