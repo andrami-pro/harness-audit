@@ -1,6 +1,6 @@
 # 05 — Panel: misiones, CI y coste por ticket
 
-Status: ready-for-agent
+Status: done
 Blocked by: 03
 
 Contexto común: `docs/harness-dev/coaching-2026-12-06.md` (chequeo y plan del 2026-12-06).
