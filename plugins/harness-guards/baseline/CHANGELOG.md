@@ -20,11 +20,12 @@ copy under `~/.claude/harness-baseline/`; an edit made in the copy is overwritte
 
 What elsa-agents (odysseus) went through in December, made the rule for every project:
 
-- **CI is one workflow that runs the same gate as the Stop hook**, on push to `main` and on pull requests only. Not a
-  second list of checks that drifts from the local one.
+- **CI is one workflow that runs at least the same gate as the Stop hook**, on push to `main` and on pull requests
+  only. It may add the full suite the gate leaves out for speed, never a separate list that skips what the gate checks.
 - **On the VPS runner when the repository has one** (`runs-on: [self-hosted, vps]`, no `sudo` in the workflow: it
-  checks the system tools and fails with the install command). Without one, catch-up tells the operator to install it
-  as root (`~/.claude/skills/lanzar-vps/install-runner.sh <repo>`); it never does it itself. The free Actions quota is
+  checks the system tools and fails with the install command, which the operator runs). Without one, catch-up still
+  proposes the VPS runner, never `ubuntu-latest`, and tells the operator to install it as root
+  (`~/.claude/skills/lanzar-vps/install-runner.sh <repo>`); it never does it itself. The free Actions quota is
   shared by every repository of the account, and one repository used it up in November.
 - **Inherited workflows** from an upstream are listed with a one-line reason each and proposed as manual
   (`workflow_dispatch`) or removed: a push launches at most 3 workflows.

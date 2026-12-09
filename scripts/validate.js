@@ -510,12 +510,17 @@ check('exactly 7 commands — 5 loops, 1 observer and the baseline catch-up — 
 //
 // Negative controls (2026-12-09, each applied, observed, reverted — all exit 1):
 //   the runner rule removed from step 4 ......... "catch-up's CI step does not say: runs-on: [self-hosted, vps] when the repo has a runner"
-//   VERSION left at 2026.11.13 .................. "the baseline CHANGELOG has no entry for VERSION 2026.11.13 that says what it brings for CI …"
+//   VERSION left at 2026.11.13 .................. "the baseline VERSION is 2026.11.13, older than 2026.12.09: projects would not hear of the CI rules"
+//   "at least" dropped from the gate bullet ..... "catch-up's CI step does not say: one workflow runs at least the same gate as the Stop hook"
+//   VERSION 2026.12.20 with no new entry ........ passes: a later bump keeps the 2026.12.09 rules
 check('catch-up CI step: one workflow with the same gate, VPS runner, inherited workflows manual, no skipped checks; the baseline says so', () => {
   const text = read(commandPath('catch-up'));
   const step = (text.split(/^4\. /m)[1] || '').split(/^5\. /m)[0];
   const rules = [
-    [/same gate as the Stop hook/, 'one workflow runs the same gate as the Stop hook'],
+    [/at least the same gate as the Stop hook/, 'one workflow runs at least the same gate as the Stop hook'],
+    [/never a separate list that\s+skips what the gate checks/, 'CI may add the full suite but never skips what the gate checks'],
+    [/never `ubuntu-latest`/, 'without a runner it still proposes the VPS runner, never ubuntu-latest'],
+    [/Hand those root commands to the operator; never run them yourself/, 'root commands for system tools go to the operator'],
     [/push to `main` and on pull requests only/, 'CI runs on push to main and on pull requests only'],
     [/actions\/runners --jq \.total_count/, 'how to tell whether the repo has its own runner'],
     [/runs-on: \[self-hosted, vps\]/, 'runs-on: [self-hosted, vps] when the repo has a runner'],
@@ -529,11 +534,13 @@ check('catch-up CI step: one workflow with the same gate, VPS runner, inherited 
     [/do not push it/, 'the workflow is proposed, not pushed'],
   ];
   for (const [re, what] of rules) if (!re.test(step)) throw new Error(`catch-up's CI step does not say: ${what}`);
+  // The version that brought this is 2026.12.09; a later bump keeps it (YYYY.MM.DD compares as a string).
   const version = read('plugins/harness-guards/baseline/VERSION').trim();
   const log = read('plugins/harness-guards/baseline/CHANGELOG.md');
-  const entry = (log.split(new RegExp(`^## ${version.replace(/\./g, '\\.')}$`, 'm'))[1] || '').split(/^## /m)[0];
-  if (version <= '2026.11.13' || !/self-hosted, vps/.test(entry) || !/fails, never warns/.test(entry) || !/workflow_dispatch/.test(entry)) {
-    throw new Error(`the baseline CHANGELOG has no entry for VERSION ${version} that says what it brings for CI (VPS runner, inherited workflows, a gate that fails) — projects would not hear of it`);
+  const entry = (log.split(/^## 2026\.12\.09$/m)[1] || '').split(/^## /m)[0];
+  if (version < '2026.12.09') throw new Error(`the baseline VERSION is ${version}, older than 2026.12.09: projects would not hear of the CI rules`);
+  if (!/self-hosted, vps/.test(entry) || !/fails, never warns/.test(entry) || !/workflow_dispatch/.test(entry)) {
+    throw new Error('the baseline CHANGELOG has no 2026.12.09 entry that says what it brings for CI (VPS runner, inherited workflows, a gate that fails)');
   }
   return `${rules.length} rules in step 4 · baseline ${version} with its CHANGELOG entry`;
 });

@@ -9,9 +9,10 @@ change behavior.
 The baseline moves to 2026.12.09, so every project is told it is behind at its next session start.
 `/harness-guards:catch-up` now applies what odysseus went through in December:
 
-- **One workflow, the same gate.** CI runs the gate the Stop hook runs, only on push to `main` and on pull requests.
-- **On the VPS runner.** With a runner it uses `runs-on: [self-hosted, vps]` and no `sudo`. Without one, it tells
-  the operator the root command that installs it, and never runs that command itself.
+- **One workflow, at least the same gate.** CI runs the Stop hook's gate, plus the full suite if the gate skips it for
+  speed, only on push to `main` and on pull requests.
+- **On the VPS runner.** With a runner it uses `runs-on: [self-hosted, vps]` and no `sudo`. Without one, it still
+  proposes it (never `ubuntu-latest`) and tells the operator the root command that installs it, never running it.
 - **Inherited workflows** from an upstream are listed and proposed as manual or removed, so a push launches at most
   3 workflows.
 - **A gate that fails, never warns**, when a tool is missing, and a worktree setup for missions.
