@@ -1,6 +1,6 @@
 # 03 — Lector de CI: el resultado de GitHub vuelve a la sesión
 
-Status: ready-for-agent
+Status: done
 Blocked by: None
 
 Contexto común: `docs/harness-dev/coaching-2026-12-06.md` (chequeo y plan del 2026-12-06).
@@ -19,3 +19,7 @@ Nada del arnés lee el CI después de un push. En forks, `gh` sin `-R` apunta al
 
 ## Criterios de aceptación
 - Fixture con salida de `gh` grabada; validate.js cubre verde, rojo y gh ausente.
+
+## Comments
+
+- 2026-12-09: hecho. `ci-watch` (SessionStart + PostToolUse) en guards 1.6.0; veredicto por workflow, una fila por resultado (las re-ejecuciones cuentan); validate.js 95/99 (4 sin correr: clave de API o private-terms.json). Revisión independiente: aprobada tras corregir 2 fallos.
