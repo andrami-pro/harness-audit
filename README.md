@@ -44,7 +44,7 @@ That is what this repo installs. The model is interchangeable — this harness i
 ├─ THE EVALS ────  a verifier-vs-self-critique A/B benchmark (scaffold published,
 │                  honest about what's measured and what isn't), a Jev router eval,
 │                  skill-loop A/B rounds
-└─ THE GUARDS ───  four write-time guards + a project gate that sends the agent
+└─ THE GUARDS ───  five write-time guards + a project gate that sends the agent
                    back on a failing tree, quota watch with economy mode
 ```
 
@@ -99,7 +99,7 @@ advisor keeps the candidates fresh; its suggestions apply only through `/line-up
 /plugin install harness-guards@harness-audit    # protect and observe
 ```
 
-`harness-guards` installs four guards that run on every session:
+`harness-guards` installs five guards that run on every session:
 
 | Hook | What it blocks |
 |---|---|
