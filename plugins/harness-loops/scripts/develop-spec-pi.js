@@ -413,7 +413,8 @@ Al terminar: una línea por archivo con lo que conservaste de cada lado.`,
     }
     const { code, res, error } = await runPhase(t, workdir);
     if (res?.handoff?.status !== 'complete' || !res.commit?.committed) {
-      const why = String(res?.handoff?.blocker || res?.nextStep || res?.handoff?.summary
+      // Approved but not verified opens with the summary ("NO VERIFICADA — …"), never with a nextStep that reads as approved.
+      const why = String((res?.verification === 'not-verified' && res.handoff?.summary) || res?.handoff?.blocker || res?.nextStep || res?.handoff?.summary
         || error || `develop-phase-pi.js exited ${code} with no result (line-up refused or usage error — see the [${t.id}] lines)`);
       await mark(t, `${why.slice(0, 300)} — worktree kept at ${workdir}`);
       return { id: t.id, status: 'blocked', reason: why, workdir, run: res };

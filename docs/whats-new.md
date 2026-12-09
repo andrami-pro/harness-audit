@@ -4,6 +4,20 @@ Every change to the harness that an operator can notice, newest first. Each entr
 not how it is built. Minor internal fixes live in the commits; they make the list only when they
 change behavior.
 
+## 2026-12-09 · Approved but not verified says NO VERIFICADA, never "approved" (loops 1.12.1)
+
+A develop-phase run whose reviews approved but whose preflight skipped a check already made no commit and ended
+`continue`, yet its summary read "Code and spec reviews approved … preflight NOT VERIFIED (2 skipped)". The main
+conversation read "approved" and committed and pushed it anyway, 4 times out of 4 in elsa-agents.
+
+- **`verification` in the result.** `verified` on a clean pass, `not-verified` when the reviews approved but the
+  preflight skipped or failed or ui-check did not pass, `null` when the reviews did not approve. The evidence carries
+  the same line. `approved` and `handoff.status` (`continue`) keep their meaning.
+- **The summary opens with `NO VERIFICADA —`** and names the skipped checks (or the failed check, or the ui-check
+  state). The word "approved" is not in it.
+- **Waves.** A not-verified ticket was already blocked and never merged; its reason and its blocked line now open with
+  the same `NO VERIFICADA —` summary. Same on Pi (`develop-phase-pi.js`, `develop-spec-pi.js`).
+
 ## 2026-12-08 · The panel shows what each ticket cost and whether its commit passed CI (guards 1.5.0)
 
 The check-up of 2026-12-06 found the panel blind to missions. They run in worktrees, which Claude Code files under

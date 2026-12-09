@@ -3555,6 +3555,71 @@ check('develop-phase uiCheck: a BLOCK goes back before review, warnings reach th
   return 'off by default · BLOCK → implementer, no review · WARN → code reviewer only · cannot run → NOT VERIFIED (allowSkipped accepts) · stuck → blocked';
 });
 
+// Ticket verificacion-ci-panel/01: a run whose reviews approve but whose preflight skips (or fails, or whose ui-check did
+// not run) used to hand off "Code and spec reviews approved … preflight NOT VERIFIED", and the main conversation read
+// "approved" and committed and pushed it anyway (4 of 4 times in one project). The result now carries
+// verification: 'not-verified' and the summary opens with "NO VERIFICADA —" and never says "approved". handoff.status stays
+// continue (the handoff contract is closed, PRD-001 F4) and approved stays true (the retry loop reads it).
+//
+// Negative controls (2026-12-06, each applied to develop-phase.js, observed, reverted — all exit 1):
+//   verification always 'verified' when approved ..... "an approved run whose preflight skipped … (got [\"verified\",…])"
+//   the NO VERIFICADA summary back to the old one .... same message (got ["not-verified",true,"continue",false,false,true,…])
+check('develop-phase NO VERIFICADA: approved with a skipped or failed preflight is not-verified, never committed, never "approved"', () => {
+  const harness = (file) => {
+    const src = require('fs').readFileSync(file, 'utf8').replace(/^export /m, '');
+    const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
+    const run = async (args, preflight, ui, reject = false) => {
+      const calls = [];
+      const agent = async (prompt, o) => {
+        const l = String(o.label); calls.push(l);
+        if (l.startsWith('ui:')) return ui;
+        if (reject && l.startsWith('review')) return '[FAIL] a — x\nREJECTED';
+        if (l === 'preflight') return preflight;
+        if (l === 'commit') return { committed: true, hash: 'abc', message: 'feat: x', note: '' };
+        return l.startsWith('review') || l.startsWith('spec') ? '[PASS] a — x\nAPPROVED' : l === 'scout' ? 'B' : l === 'analyst' ? 'P' : 'impl';
+      };
+      const out = await new AsyncFn('args', 'agent', 'log', 'phase', src)({ task: 'T', maxIter: 1, commit: true, ...args }, agent, () => {}, () => {});
+      return { out, calls };
+    };
+    const shape = ({ out, calls }) => [out.verification, out.approved, out.handoff.status, /^NO VERIFICADA — /.test(out.handoff.summary),
+      !/approved/i.test(out.handoff.summary), out.handoff.evidence.includes('verification: not-verified'), out.commit, calls.includes('commit')];
+    (async () => {
+      const clean = await run({}, { exitCode: 0, skipped: [], failedCheck: null, tail: '' });
+      const skip = await run({}, { exitCode: 0, skipped: ['SKIP: stripe (no key)', '⊘ e2e — no browser'], failedCheck: null, tail: '' });
+      const fail = await run({}, { exitCode: 1, skipped: [], failedCheck: 'typecheck', tail: 'error' });
+      const down = await run({ uiCheck: true }, { exitCode: 0, skipped: [], failedCheck: null, tail: '' },
+        { exitCode: 3, blocking: [], warnings: [], report: 'ui-check: NOT VERIFIED — http://localhost:5175/ did not answer' });
+      const rejected = await run({}, { exitCode: 0, skipped: [], failedCheck: null, tail: '' }, null, true);
+      console.log(JSON.stringify({
+        clean: [clean.out.verification, clean.out.handoff.status, clean.out.handoff.evidence.includes('verification: verified'), clean.calls.includes('commit')],
+        skip: shape(skip),
+        skipNamed: [skip.out.handoff.summary.includes('SKIP: stripe (no key)'), skip.out.handoff.summary.includes('⊘ e2e — no browser')],
+        fail: shape(fail),
+        failNamed: /preflight FAIL \(exit 1 · typecheck\)/.test(fail.out.handoff.summary),
+        down: shape(down),
+        rejected: [rejected.out.verification, rejected.out.approved, rejected.out.handoff.status],
+      }));
+    })().catch((e) => console.log('THREW ' + e.stack));
+  };
+  const out = execFileSync('node', ['-e', `(${harness})(process.argv[1])`, path.join(ROOT, DEVELOP_PHASE)], { encoding: 'utf8' }).trim();
+  if (out.startsWith('THREW')) throw new Error(`the develop-phase loop throws on an unverified run — ${out.slice(6, 300)}`);
+  const r = JSON.parse(out);
+  const NV = ['not-verified', true, 'continue', true, true, true, null, false];
+  const want = {
+    clean: [['verified', 'complete', true, true], 'a clean approved run is not verification: verified, complete and committed'],
+    skip: [NV, 'an approved run whose preflight skipped checks is not verification: not-verified with a "NO VERIFICADA —" summary free of "approved", or it was committed'],
+    skipNamed: [[true, true], 'the NO VERIFICADA summary does not name the skipped checks'],
+    fail: [NV, 'an approved run whose last preflight failed is not verification: not-verified with a "NO VERIFICADA —" summary free of "approved", or it was committed'],
+    failNamed: [true, 'the NO VERIFICADA summary of a failed preflight does not say which check failed'],
+    down: [NV, 'an approved run whose ui-check could not open the app is not verification: not-verified with a "NO VERIFICADA —" summary, or it was committed'],
+    rejected: [[null, false, 'blocked'], 'a run the reviews rejected reports a verification state — there is nothing to verify'],
+  };
+  for (const [k, [v, why]] of Object.entries(want)) {
+    if (JSON.stringify(r[k]) !== JSON.stringify(v)) throw new Error(`${why} (got ${JSON.stringify(r[k])})`);
+  }
+  return 'clean → verified + commit · skipped, failed preflight or ui-check not run → not-verified, "NO VERIFICADA —", no commit';
+});
+
 // develop-spec (PRD-004 §4) is develop-phase's loop inlined by scripts/build-workflows.js — a workflow runs another
 // only one level deep and the wrapper spends it — plus a scheduler. Each scheduling rule is a way to go quiet wrong:
 // code before the human approved the breakdown, a dependent started before its blocker merged, more tickets in
@@ -3784,6 +3849,47 @@ check('develop-spec plumbing: a red baseline preflight stops before any implemen
     if (JSON.stringify(r[k]) !== JSON.stringify(v)) throw new Error(`${why} (got ${JSON.stringify(r[k])})`);
   }
   return 'red or skipping baseline → stop before any implementer · never-started ticket → tidied, still ready-for-agent · conflict → one attempt, disclosed';
+});
+
+// Ticket verificacion-ci-panel/01, on the waves: a ticket whose reviews approve but whose preflight skips a check is not
+// merged and not marked done — it was blocked before, but its reason read as the generic nextStep. Now the reason and the
+// ticket's blocked line open with "NO VERIFICADA —".
+//
+// Negative control (2026-12-06, applied to workflow-src/develop-spec.js and rebuilt, observed, reverted — exit 1):
+//   the not-verified reason back to blocker || nextStep .... "… its reason does not open with NO VERIFICADA (got […,false,false])"
+check('develop-spec NO VERIFICADA: an approved ticket whose preflight skipped is blocked, never merged, its reason says NO VERIFICADA', () => {
+  const harness = (file) => {
+    const src = require('fs').readFileSync(file, 'utf8').replace(/^export /m, '');
+    const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
+    const T = (id) => ({ id, file: `${id}-x.md`, title: `T${id}`, status: 'ready-for-agent', blockedBy: [], migration: false, seams: [] });
+    const calls = [];
+    const agent = async (prompt, o) => {
+      const l = String(o.label); calls.push({ l, prompt });
+      if (l === 'read') return { root: '/r', branch: 'main', head: 'h0', dirty: [], agents: [], error: null, tickets: [T('01'), T('02')] };
+      const [id, ...rest] = l.split(':'); const seat = rest.join(':');
+      if (id === 'final') return '[PASS] a — x\nAPPROVED';
+      if (seat === 'worktree') return { done: true, fresh: true, note: '' };
+      if (seat === 'baseline') return { exitCode: 0, skipped: [], failedCheck: null, tail: '' };
+      if (seat === 'preflight') return { exitCode: 0, skipped: id === '01' ? ['SKIP: stripe (no key)'] : [], failedCheck: null, tail: '' };
+      if (seat === 'mark' || seat === 'tidy') return { done: true, hash: 'k', note: '' };
+      if (seat === 'merge') return { merged: true, hash: `m${id}`, cleaned: true, note: '' };
+      if (seat.startsWith('review') || seat.startsWith('spec')) return '[PASS] a — x\nAPPROVED';
+      if (seat === 'commit') return { committed: true, hash: `c${id}`, message: 'feat: x', note: '' };
+      return 'x';
+    };
+    (async () => {
+      const out = await new AsyncFn('args', 'agent', 'log', 'phase', src)({ tickets: 'docs/tickets/prd-9', maxIter: 1, confirmed: true }, agent, () => {}, () => {});
+      const t1 = out.tickets.find((t) => t.id === '01');
+      const has = (l) => calls.some((c) => c.l === l);
+      console.log(JSON.stringify([out.tickets.map((t) => `${t.id}:${t.status}`).join(' '), has('01:merge'), has('01:commit'), has('02:merge'),
+        /^NO VERIFICADA — preflight skipped SKIP: stripe \(no key\)/.test(t1.reason ?? ''), /NO VERIFICADA — /.test(calls.find((c) => c.l === '01:mark')?.prompt ?? '')]));
+    })().catch((e) => console.log('THREW ' + e.stack));
+  };
+  const out = execFileSync('node', ['-e', `(${harness})(process.argv[1])`, path.join(ROOT, 'plugins/harness-loops/workflows/develop-spec.js')], { encoding: 'utf8' }).trim();
+  if (out.startsWith('THREW')) throw new Error(`develop-spec throws when run — ${out.slice(6)}`);
+  const want = ['01:blocked 02:done', false, false, true, true, true];
+  if (out !== JSON.stringify(want)) throw new Error(`an approved ticket whose preflight skipped was merged, committed or marked done, or its reason does not open with NO VERIFICADA (got ${out})`);
+  return 'approved + skipped → blocked, no commit, no merge, reason and blocked line "NO VERIFICADA —" · the other ticket lands';
 });
 
 // develop-spec schedules what the tickets declare; it never decided the split. In the first 26 plans (2026-10-10 →
@@ -4306,6 +4412,28 @@ check('develop-phase-pi: loop in code — pass commits, D25a refuses, BLOQUEO st
   return 'pass → complete + commit · same family → exit 2 · BLOQUEO → blocked at 0 iter · SKIP → continue, no commit';
 });
 
+// Ticket verificacion-ci-panel/01 on Pi: the same verification field and "NO VERIFICADA —" summary as develop-phase.js.
+// Negative control (2026-12-06, applied to develop-phase-pi.js, observed, reverted — exit 1):
+//   the NO VERIFICADA summary back to the old one .... "an approved Pi run whose preflight skipped … (got […,false,…])"
+check('develop-phase-pi NO VERIFICADA: approved with a skipped preflight is not-verified, exit 1, no commit, never "aprobó"', () => {
+  const { run, done } = piLoop();
+  try {
+    const skip = run('nv-skip', { preflight: 'echo "SKIP notion:verify"; exit 0' });
+    const fail = run('nv-fail', { preflight: 'echo boom; exit 4' });
+    const clean = run('nv-clean');
+    const shape = (r) => r.out && [r.code, r.out.verification, r.out.approved, r.out.handoff.status, /^NO VERIFICADA — /.test(r.out.handoff.summary),
+      !/aprob|approved/i.test(r.out.handoff.summary), r.out.handoff.evidence.includes('verification: not-verified'), r.out.commit, r.log.length];
+    const NV = [1, 'not-verified', true, 'continue', true, true, true, null, 1];
+    const got = { skip: shape(skip), skipNamed: skip.out && skip.out.handoff.summary.includes('SKIP notion:verify'), fail: shape(fail),
+      clean: clean.out && [clean.code, clean.out.verification, clean.out.handoff.status, clean.out.handoff.evidence.includes('verification: verified')] };
+    const want = { skip: NV, skipNamed: true, fail: NV, clean: [0, 'verified', 'complete', true] };
+    for (const k of Object.keys(want)) {
+      if (JSON.stringify(got[k]) !== JSON.stringify(want[k])) throw new Error(`an approved Pi run whose preflight skipped or failed is not verification: not-verified with a "NO VERIFICADA —" summary naming the skip, or it committed (${k}: got ${JSON.stringify(got[k])})`);
+    }
+  } finally { done(); }
+  return 'skipped or failed preflight → not-verified, "NO VERIFICADA —", exit 1, no commit · clean → verified';
+});
+
 // PRD-004 §7, ticket 01: the Pi loop agrees seams, works test-first, accepts the skips a project declares and
 // tells its reviewer it is read-only — the same rules as workflows/develop-phase.js, held here by stub seats.
 // The two loop fixes of loops 1.8, on Pi. Negative controls (2026-11-26, each applied to develop-phase-pi.js, observed,
@@ -4639,6 +4767,9 @@ esac
     const oldGate = run({ '01': T('01') }, { args: ['--confirmed', '--preflight', 'test -f secret.json', '--no-baseline-preflight'] });
     const redBase = run(three, { args: ['--confirmed', '--preflight', 'echo boom; exit 3'] });
     const skipBase = run({ '01': T('01') }, { args: ['--confirmed', '--preflight', 'echo "SKIP live"'] });
+    // Ticket verificacion-ci-panel/01: approved but the ticket's own preflight skips → blocked, never merged, "NO VERIFICADA —".
+    // Control (2026-12-06, the reason back to blocker || nextStep in develop-spec-pi.js, reverted): exit 1, got ["01:blocked",false,"0","blocked"].
+    const nvGate = run({ '01': T('01') }, { args: ['--confirmed', '--preflight', 'echo "SKIP live"', '--no-baseline-preflight'] });
     const badSetup = run({ '01': T('01'), '02': T('02') }, { args: ['--confirmed', '--worktree-setup', 'exit 7'] });
     const note = run(three, { args: ['--confirmed', '--integrate', 'open a PR and wait for CI'] });
     const envSetup = run(three, { args: ['--worktree-setup', 'cp ../.env .'] });
@@ -4662,6 +4793,7 @@ esac
       setup: [st(setup), st(nosetup), nosetup.order.length, nosetup.status('01-x.md'), nosetup.sh('git worktree list | wc -l'), nosetup.sh("git branch --list 'spec/*' | wc -l"), st(oldGate), oldGate.order.length],
       redBase: [st(redBase), redBase.order.length, redBase.sh('git worktree list | wc -l'), redBase.sh("git log --format=%s | grep -c 'chore(tickets)' || true"), /nothing ran: the preflight \(echo boom; exit 3\) fails in a fresh worktree/.test(redBase.out?.brief), /Waiting \(2\):\n- 02 — T02: the run stopped before its turn\n- 03 — T03: blocked by 01 \(not-started\)/.test(redBase.out?.brief)],
       skipBase: [st(skipBase), skipBase.order.length, /SKIP live/.test(skipBase.out?.brief)],
+      notVerified: [st(nvGate), /^NO VERIFICADA — preflight saltó SKIP live/.test(nvGate.out?.tickets[0]?.reason || ''), nvGate.sh("git log --format=%s | grep -c '^merge: ' || true"), nvGate.status('01-x.md')],
       badSetup: [st(badSetup), badSetup.order.length, badSetup.status('01-x.md'), badSetup.sh('git worktree list | wc -l'), badSetup.sh("git branch --list 'spec/*' | wc -l"), /Not started \(2\)/.test(badSetup.out?.brief)],
       config: [note.out?.handoff.status, note.order.length, /neither \{branch\} nor a git merge/.test(note.out?.handoff.blocker), /names a secret file/.test(envSetup.out?.plan.warnings[0] || '')],
       healed: [st(healed), healed.code, healed.sh('cat shared.txt | tr "\\n" ,'), /02 landed after a seat resolved a merge conflict with main/.test(healed.out?.brief), healed.sh('git worktree list | wc -l')],
@@ -4692,6 +4824,7 @@ esac
       setup: [['01:done', '01:not-started', 0, 'ready-for-agent', '1', '0', '01:blocked', 2], '--worktree-setup did not run in the worktree before its ticket (the gitignored file the preflight reads must be copied in), or a preflight that cannot pass in a fresh worktree was found only after an implementer ran, or --no-baseline-preflight did not restore the old order'],
       redBase: [['01:not-started 02:ready-for-agent 03:ready-for-agent', 0, '1', '0', true, true], 'a preflight that is red before any ticket changed a line did not stop the run with every ticket still ready-for-agent and nothing left behind'],
       skipBase: [['01:not-started', 0, true], 'a preflight that skips an undeclared check in a fresh worktree still started a ticket'],
+      notVerified: [['01:blocked', true, '0', 'blocked'], 'an approved ticket whose own preflight skipped was merged or marked done, or its reason does not open with "NO VERIFICADA —" (ticket verificacion-ci-panel/01)'],
       badSetup: [['01:not-started 02:not-started', 0, 'ready-for-agent', '1', '0', true], 'a ticket whose worktree setup failed was committed as blocked, or left an empty worktree or branch behind'],
       config: [['blocked', 0, true, true], 'an --integrate that is a note and not a merge command was run, or a --worktree-setup that copies a secret was not warned about on the plan'],
       healed: [['01:done 02:done', 0, '01,02,', true, '1'], 'a merge conflict between two tickets in flight was not resolved once in the ticket\'s worktree (both sides kept, preflight green, merged), or the brief does not disclose the unreviewed resolution'],
