@@ -1,6 +1,6 @@
 # 01 — develop-phase: aprobado sin verificar no es aprobado
 
-Status: ready-for-agent
+Status: done
 Blocked by: None
 
 Contexto común: `docs/harness-dev/coaching-2026-12-06.md` (chequeo y plan del 2026-12-06).
@@ -20,3 +20,7 @@ hizo el commit y el push igual (4 de 4 veces en elsa-agents).
 
 ## Criterios de aceptación
 - validate.js cubre el caso aprobado + saltado → `not-verified`, sin commit ni merge.
+
+## Comments
+
+- 2026-12-09: hecho. `verification: not-verified` y resumen «NO VERIFICADA —» en develop-phase, develop-spec y Pi (loops 1.12.1); validate.js 94/98 (4 sin correr: necesitan clave de API o private-terms.json).
