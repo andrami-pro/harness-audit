@@ -128,16 +128,6 @@ Economy mode is a note on disk that ends at the weekly reset. While it is on, ea
 to the loops (harness-loops 1.10): Claude-tier reviewers on sonnet, the implementer at medium effort.
 `node scripts/hooks/quota-watch.js --economy on|off|status` sets it by hand. `"quota": false` silences the hook.
 
-### Did main pass CI? — `ci-watch`
-
-`ci-watch` (`SessionStart`, fresh sessions only) runs `gh run list -R <owner/repo> --branch main`, with the repo
-taken from the `origin` remote, so a fork never answers for its upstream. Each completed run goes once into
-`~/.claude/ci-log.ndjson` as `{ts, repo, branch, sha, workflow, conclusion, minutes}`. A rerun with another result
-gets its own line. The panel's CI figures read that file. When the latest verdict of any workflow on main is red,
-the session opens with one line: «CI rojo en main: <workflow> en <sha>, desde <fecha>». After a `git push`
-(`PostToolUse`) it notes the sha in `~/.claude/ci-pending.ndjson`, without calling `gh`. No `gh`, `gh` failing or a
-remote that is not GitHub: silence.
-
 ## Loop 6 · Operator — `/session-review [--since 30d] [--top 20]`
 
 The other loops improve the work. This one improves the person driving it — the loop the other five leave open.
