@@ -9,10 +9,11 @@ change behavior.
 Nothing in the harness read CI after a push: a red `main` went unnoticed until someone opened GitHub.
 
 - **`ci-watch`** (SessionStart) reads `gh run list` for `main` of the repo your `origin` remote names (always with
-  `-R`, so a fork never answers for its upstream) and says one line when the newest verdict is red:
-  «CI rojo en main: <workflow> en <sha>, desde <fecha>». Green, no `gh`, or `gh` failing: nothing.
+  `-R`, so a fork never answers for its upstream) and says one line when the latest verdict of any workflow is red:
+  «CI rojo en main: <workflow> en <sha>, desde <fecha>». A green workflow on the same push does not hide a red one.
+  Green, no `gh`, or `gh` failing: nothing.
 - **`~/.claude/ci-log.ndjson`** gets one line per run, `{ts, repo, branch, sha, workflow, conclusion, minutes}`,
-  never twice. The panel reads it, so its CI figures stop saying "no data".
+  never twice (a rerun that turns a run green adds its own line). The panel reads it, so its CI figures stop saying "no data".
 - **After a `git push`** (PostToolUse) the sha is noted in `~/.claude/ci-pending.ndjson` for the next session; that
   hook makes no network call.
 

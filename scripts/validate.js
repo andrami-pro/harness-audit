@@ -1382,11 +1382,14 @@ check('quota-watch warns only when usage runs ahead of the week, economy mode en
 // ci-watch brings GitHub's verdict on main back into the session. It runs on every session start with the network
 // involved, so it must never block and never speak without cause: gh absent or failing is silence, a fork's gh is
 // pointed at origin with -R (without it, gh answers for the upstream), and the push hook never calls gh at all. The
-// log is a contract with the panel (ticket 05): exact keys, one record per repo+sha+workflow.
+// log is a contract with the panel (ticket 05): exact keys, one record per repo+sha+workflow+conclusion.
 //
-// Negative controls (2026-12-06, each applied, observed, reverted — all exit 1):
+// Negative controls (first two 2026-12-06, the rest 2026-12-09; each applied, observed, reverted — all exit 1):
 //   gh's error written to stderr ........ "gh is not installed: the hook must exit 0 and say nothing (… stderr "ci-watch: spawnSync … ENOENT")"
 //   the success test dropped ............ "main is green: the hook must exit 0 and say nothing (… "CI rojo en main: CI en eeeeeee, …")"
+//   dedup key without conclusion ........ "a rerun that turned a logged failure green was not logged as its own row (rows for that sha: failure)"
+//   verdict = newest run of any workflow  "a green workflow on the same push hid a red CI, or «desde» mixed workflows (got undefined)"
+//   `-C <dir>` ignored on push .......... "git -C <dir> push did not note <dir>'s repo and HEAD (got null)"
 check('ci-watch says when main is red, stays silent when green or when gh is absent, logs each run once, and notes the sha after a push', () => {
   const script = path.join(ROOT, 'plugins/harness-guards/scripts/hooks/ci-watch.js');
   const { parseOrigin } = require(script);
@@ -1438,6 +1441,22 @@ check('ci-watch says when main is red, stays silent when green or when gh is abs
     fixture('green');
     quiet('main is green', run(start()));
     if (records().length !== 5) throw new Error(`the green fixture adds one new run and repeats one already logged; the log has ${records().length} records, expected 5`);
+    // A rerun that turns the failing sha green gets its own row, so the panel (latest row per sha) reads it green.
+    const rerun = { conclusion: 'success', createdAt: '2026-12-05T10:00:00Z', headSha: 'b'.repeat(40), status: 'completed', updatedAt: '2026-12-05T11:00:00Z', workflowName: 'CI' };
+    fs.writeFileSync(ghOut, JSON.stringify([rerun]));
+    quiet('a rerun turned the failure green', run(start()));
+    const bRows = records().filter((r) => r.sha === 'b'.repeat(40)).map((r) => r.conclusion).join();
+    if (bRows !== 'failure,success') throw new Error(`a rerun that turned a logged failure green was not logged as its own row (rows for that sha: ${bRows})`);
+    // The verdict is per workflow: a green CodeQL on the same push does not hide a red CI, and «desde» is CI's own streak.
+    fs.writeFileSync(ghOut, JSON.stringify([
+      { conclusion: 'success', createdAt: '2026-12-07T10:00:01Z', headSha: 'f'.repeat(40), status: 'completed', updatedAt: '2026-12-07T10:05:00Z', workflowName: 'CodeQL' },
+      { conclusion: 'failure', createdAt: '2026-12-07T10:00:00Z', headSha: 'f'.repeat(40), status: 'completed', updatedAt: '2026-12-07T10:04:00Z', workflowName: 'CI' },
+      { conclusion: 'success', createdAt: '2026-12-06T10:00:01Z', headSha: 'e'.repeat(40), status: 'completed', updatedAt: '2026-12-06T10:03:00Z', workflowName: 'CodeQL' },
+      { conclusion: 'failure', createdAt: '2026-12-06T10:00:00Z', headSha: 'e'.repeat(40), status: 'completed', updatedAt: '2026-12-06T10:04:00Z', workflowName: 'CI' },
+      { conclusion: 'success', createdAt: '2026-12-05T10:00:00Z', headSha: 'd'.repeat(40), status: 'completed', updatedAt: '2026-12-05T10:04:00Z', workflowName: 'CI' },
+    ]));
+    const masked = JSON.parse(run(start()).out || '{}').systemMessage;
+    if (masked !== 'CI rojo en main: CI en fffffff, desde 2026-12-06') throw new Error(`a green workflow on the same push hid a red CI, or «desde» mixed workflows (got ${JSON.stringify(masked)})`);
     fs.rmSync(logFile, { force: true });
     quiet('gh is not installed', run(start(), { HARNESS_GH: path.join(tmp, 'no-such-gh') }));
     quiet('gh fails', run(start(), { GH_FAIL: '1' }));
@@ -1459,6 +1478,11 @@ check('ci-watch says when main is red, stays silent when green or when gh is abs
     const pending = fs.existsSync(pendingFile) ? fs.readFileSync(pendingFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
     if (pending.length !== 1 || pending[0].repo !== 'o/r' || pending[0].sha !== head || Object.keys(pending[0]).join() !== 'ts,repo,sha') throw new Error(`after a git push the HEAD sha was not noted as {ts,repo,sha} (got ${JSON.stringify(pending)}, HEAD ${head})`);
     if (fs.existsSync(ghArgs)) throw new Error('the push hook called gh: it must never touch the network');
+    // `git -C <dir> push` from another folder notes <dir>'s repo and HEAD, not the session folder's.
+    fs.rmSync(pendingFile, { force: true });
+    quiet('git -C pushed another repo', run(post(`git -C ${repo} push`, tmp)));
+    const viaC = fs.existsSync(pendingFile) ? JSON.parse(fs.readFileSync(pendingFile, 'utf8').trim()) : null;
+    if (!viaC || viaC.repo !== 'o/r' || viaC.sha !== head) throw new Error(`git -C <dir> push did not note <dir>'s repo and HEAD (got ${JSON.stringify(viaC)})`);
     fs.writeFileSync(ghOut, JSON.stringify([{ conclusion: 'success', createdAt: '2026-12-06T12:00:00Z', headSha: head, status: 'completed', updatedAt: '2026-12-06T12:01:00Z', workflowName: 'CI' }]));
     quiet('the pushed sha came back green', run(start()));
     if (fs.readFileSync(pendingFile, 'utf8').trim()) throw new Error('the next session start saw the pushed sha\'s result and left it pending');

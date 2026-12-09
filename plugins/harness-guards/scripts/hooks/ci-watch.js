@@ -2,9 +2,10 @@
 // ci-watch — SessionStart hook: brings GitHub's verdict on main back into the session. It reads `owner/repo` from
 // the `origin` remote (never from `gh repo set-default`: in a fork, gh without -R answers for the upstream), runs
 // `gh run list -R owner/repo --branch main`, appends each completed run once to ~/.claude/ci-log.ndjson, and says
-// one line when the newest verdict on main is red. PostToolUse(Bash): after a `git push`, it notes HEAD in
-// ~/.claude/ci-pending.ndjson for the next session start; that path never calls gh.
+// one line when the latest verdict of any workflow on main is red. PostToolUse(Bash): after a `git push`, it notes
+// HEAD in ~/.claude/ci-pending.ndjson for the next session start; that path never calls gh.
 //
+// Only a fresh session (source startup) checks; resume, compact and clear do not.
 // No `gh`, no GitHub origin, not a git repo, gh failing or slow: silence, exit 0. It never blocks a session.
 // Test overrides: HARNESS_CI_LOG, HARNESS_CI_PENDING, HARNESS_GH (the gh binary).
 
@@ -34,10 +35,11 @@ const readNdjson = (f) => {
   return text.split('\n').flatMap((l) => { try { return l.trim() ? [JSON.parse(l)] : []; } catch { return []; } });
 };
 
-// One record per completed run, keyed repo+sha+workflow, oldest first. ts is when the run started, so the log reads
-// as a timeline of main however late a session got to see it. Shape is a contract with harness-panel.
+// One record per completed run, keyed repo+sha+workflow+conclusion, oldest first: a rerun that turns a failure green
+// adds its own row, which the panel (latest row per sha) then reads as green. ts is when the run started, so the log
+// reads as a timeline of main however late a session got to see it. Shape is a contract with harness-panel.
 function appendLog(repo, runs) {
-  const key = (r) => `${r.repo}\t${r.sha}\t${r.workflow}`;
+  const key = (r) => `${r.repo}\t${r.sha}\t${r.workflow}\t${r.conclusion}`;
   const seen = new Set(readNdjson(LOG).map(key));
   const fresh = [];
   for (const run of [...runs].reverse()) {
@@ -66,16 +68,21 @@ function session(p) {
   let runs;
   try {
     runs = JSON.parse(sh(GH, ['run', 'list', '-R', repo, '--branch', 'main', '--limit', '20',
-      '--json', 'headSha,workflowName,conclusion,status,createdAt,updatedAt'], 8000));
+      '--json', 'headSha,workflowName,conclusion,status,createdAt,updatedAt'], 6000));
   } catch { return; }
   if (!Array.isArray(runs)) return;
   runs.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   try { appendLog(repo, runs); settlePending(repo, runs); } catch { /* the notice matters more than the log */ }
+  // The verdict is per workflow: a green CodeQL on the same push must not hide a red CI. Main is red when the latest
+  // verdict of any workflow is; the newest such run is named, and «desde» is where that workflow's own streak began.
   const verdicts = runs.filter((r) => r.status === 'completed' && !NO_VERDICT.has(r.conclusion));
-  if (!verdicts.length || verdicts[0].conclusion === 'success') return;
-  let first = verdicts[0];
-  for (const r of verdicts) { if (r.conclusion === 'success') break; first = r; }
-  const line = `CI rojo en main: ${verdicts[0].workflowName} en ${String(verdicts[0].headSha).slice(0, 7)}, desde ${String(first.createdAt).slice(0, 10)}`;
+  const latest = new Map();
+  for (const r of verdicts) if (!latest.has(r.workflowName)) latest.set(r.workflowName, r);
+  const red = [...latest.values()].find((r) => r.conclusion !== 'success');
+  if (!red) return;
+  let first = red;
+  for (const r of verdicts.filter((v) => v.workflowName === red.workflowName)) { if (r.conclusion === 'success') break; first = r; }
+  const line = `CI rojo en main: ${red.workflowName} en ${String(red.headSha).slice(0, 7)}, desde ${String(first.createdAt).slice(0, 10)}`;
   process.stdout.write(JSON.stringify({ systemMessage: line, hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: line } }));
 }
 
@@ -84,7 +91,7 @@ function settlePending(repo, runs) {
   const done = new Set(runs.filter((r) => r.status === 'completed').map((r) => r.headSha));
   const all = readNdjson(PENDING);
   const old = Date.now() - 14 * 86400000;
-  const keep = all.filter((x) => !(x.repo === repo && done.has(x.sha)) && !(Date.parse(x.ts) < old));
+  const keep = all.filter((x) => !(x.repo === repo && done.has(x.sha)) && Date.parse(x.ts) >= old);
   if (keep.length === all.length) return;
   fs.writeFileSync(PENDING, keep.map((x) => `${JSON.stringify(x)}\n`).join(''));
 }
@@ -92,8 +99,11 @@ function settlePending(repo, runs) {
 // PostToolUse(Bash): after a `git push`, note HEAD so the next session start looks for its run. Local only: no gh.
 const PUSH = /(?:^|[;&|(]\s*)git\s+(?:-C\s+\S+\s+|-c\s+\S+\s+|--?[\w-]+(?:=\S+)?\s+)*push\b/;
 function pushed(p) {
-  if (p.tool_name !== 'Bash' || !PUSH.test(String((p.tool_input && p.tool_input.command) || ''))) return;
-  const cwd = p.cwd || process.cwd();
+  const m = p.tool_name === 'Bash' && PUSH.exec(String((p.tool_input && p.tool_input.command) || ''));
+  if (!m) return;
+  // `git -C <dir> push` pushes <dir>'s repo, not the session folder's.
+  const dirArg = /\s-C\s+(\S+)/.exec(m[0]);
+  const cwd = dirArg ? path.resolve(p.cwd || process.cwd(), dirArg[1]) : (p.cwd || process.cwd());
   const repo = parseOrigin(sh('git', ['-C', cwd, 'remote', 'get-url', 'origin'], 3000));
   if (!repo) return;
   const sha = sh('git', ['-C', cwd, 'rev-parse', 'HEAD'], 3000);
