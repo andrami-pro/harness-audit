@@ -1506,6 +1506,7 @@ check('ci-watch says when main is red, stays silent when green or when gh is abs
 //   a rejected run lifts ........ "a later run the reviews rejected lifted the block, though it verified nothing (rejected: got false)"
 //   `cd <dir> &&` ignored ....... "… was not judged against <repo> (dashC: got [true,true,false,false])"
 //   quotes kept on -C ........... "… was not judged against <repo> (dashC: got [true,false,true,true])"
+//   retry not let through ....... "a newer develop run still in progress (the retry) had its own commit denied … (retry: got true)"
 check('unverified-guard denies commit and push after a NO VERIFICADA mission, allows them after a verified one or on purpose', () => {
   const script = path.join(ROOT, 'plugins/harness-guards/scripts/hooks/unverified-guard.js');
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'harness-nv-')));
@@ -1540,6 +1541,10 @@ check('unverified-guard denies commit and push after a NO VERIFICADA mission, al
     const got = {};
     got.none = [run('git commit -m x').denied, run('git push').denied];
     wf(slug(repo), phase('2026-12-02T10:00:00Z', 'not-verified', 'NO VERIFICADA — preflight skipped SKIP: stripe (no key). The code review passed after 1 iteration(s); nothing was committed'));
+    // The retry the deny message asks for: while a newer develop run of this repo is in progress, its commit seat passes.
+    const retry = wf(slug(repo), { workflowName: 'develop-phase', status: 'running', startTime: Date.parse('2026-12-02T10:05:00Z'), result: null });
+    got.retry = run('git add -- a.py && git commit -m "fix: x"').denied;
+    fs.rmSync(retry);
     const c = run('git add -A && git commit -m "feat: x"');
     got.commit = [c.code, c.denied, /NO VERIFICADA/.test(c.reason), /SKIP: stripe \(no key\)/.test(c.reason), /HARNESS_ALLOW_UNVERIFIED=1/.test(c.reason), c.err];
     got.other = [run('git status').denied, run('git commit-tree x').denied, run('echo "git commit later"').denied, run('git log --grep "git push"').denied];
@@ -1578,6 +1583,7 @@ check('unverified-guard denies commit and push after a NO VERIFICADA mission, al
     got.notRepo = run('git commit -m x', {}, tmp).denied;
     const want = {
       none: [false, false],
+      retry: false,
       commit: [0, true, true, true, true, ''],
       other: [false, false, false, false],
       bypass: [false, false],
@@ -1595,6 +1601,7 @@ check('unverified-guard denies commit and push after a NO VERIFICADA mission, al
     };
     const why = {
       none: 'with no mission recorded the guard denied a commit or push',
+      retry: 'a newer develop run still in progress (the retry) had its own commit denied by the run it redoes',
       commit: 'a commit after a NO VERIFICADA develop-phase run was not denied, or the reason does not name the skipped check and the bypass, or the hook wrote to stderr',
       other: 'a Bash command that is not git commit/push was denied',
       bypass: 'HARNESS_ALLOW_UNVERIFIED=1 (in front of the command or in the environment) did not let the commit through',

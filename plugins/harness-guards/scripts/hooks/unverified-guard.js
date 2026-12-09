@@ -11,7 +11,8 @@
 // Runs are keyed by checkout, not by branch. A wrapper-launched waves run is recognised by its result, not its name.
 // commit is denied while that run is newer than HEAD (its unverified work is what would be committed); push is
 // denied while an unpushed commit is newer than that run. A later verified run lifts the block; a rejected run or a
-// ticket that never started changes nothing. The folder judged is the command's own (`cd <dir> &&`, `git -C <dir>`).
+// ticket that never started changes nothing, and a develop run of this repo started since then and still in progress
+// (the retry) is let through. The folder judged is the command's own (`cd <dir> &&`, `git -C <dir>`).
 // Only the 40 newest run records of the repo are read.
 //
 // Deliberate bypass: HARNESS_ALLOW_UNVERIFIED=1 in front of the command (or in the environment).
@@ -94,15 +95,21 @@ function targetDir(command, m, base) {
   return dir;
 }
 
+// The run that decides, plus the start of the newest develop-phase/develop-spec run of this repo still in progress:
+// a retry's own commit seat must not be denied by the run it is redoing.
 function lastRun(mainRoot, top) {
   let best = null;
+  let runningSince = 0;
   for (const { file, dir } of runFiles(mainRoot)) {
     let rec;
     try { rec = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { continue; }
+    if (/develop-(phase|spec)/.test(String(rec.workflowName || '')) && !['completed', 'killed', 'failed'].includes(rec.status)) {
+      runningSince = Math.max(runningSince, Number(rec.startTime) || Date.parse(rec.timestamp) || 0);
+    }
     const j = judge(rec, dir, top);
     if (j && (!best || j.at > best.at)) best = j;
   }
-  return best;
+  return best && { ...best, retrying: runningSince > best.at };
 }
 
 function deny(reason) {
@@ -125,7 +132,7 @@ function main(raw) {
     mainRoot = path.dirname(git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']));
   } catch { return; }
   const run = lastRun(mainRoot, top);
-  if (!run || !run.unverified) return;
+  if (!run || !run.unverified || run.retrying) return;
   const op = m[2];
   let headAt = 0;
   try { headAt = Number(git(top, ['log', '-1', '--format=%ct'])) * 1000; } catch { /* no commit yet */ }
