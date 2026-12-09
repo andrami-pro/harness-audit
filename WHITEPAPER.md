@@ -236,7 +236,8 @@ PREFLIGHT [mid tier — the preflight seat]
 │   Runs ./scripts/preflight.sh
 │   Reports exit code + failed check (if any)
 
-RETURN: { task, iterations, approved, preflightPassed, nextStep }
+RETURN: { task, iterations, approved, verification, preflightPassed, nextStep }
+        verification: 'verified' | 'not-verified' (approved, but a check skipped or failed) | null
 ```
 
 ### 4.3 The Independence Property in the Loop
