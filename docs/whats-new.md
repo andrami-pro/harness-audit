@@ -13,8 +13,10 @@ and commits nothing. The main conversation could still commit and push that work
 - **`unverified-guard`** (PreToolUse, Bash) denies `git commit` while the last develop-phase or develop-spec run for
   this checkout ended not verified and is newer than `HEAD`, and `git push` while an unpushed commit is newer than that
   run. The message names the skipped check.
-- **Which run counts:** a develop-phase run from a session in this checkout, or a develop-spec ticket worked in it.
-  A run in another worktree of the same repo does not block this one. A later verified run lifts the block.
+- **Which run counts:** a develop-phase run from a session in this checkout, or a develop-spec ticket worked in it
+  (also when a project wrapper recorded the waves as develop-phase). A run in another worktree of the same repo does
+  not block this one. A later verified run, or a landed ticket, lifts the block; a rejected run changes nothing. The
+  folder judged is the command's own: `cd <dir> && git commit` and `git -C "<dir>"` count as `<dir>`.
 - **On purpose:** `HARNESS_ALLOW_UNVERIFIED=1` in front of the command (or in the environment). It reads only local
   files: no network, no tokens. Pi has no hook layer; its runner already exits 1 on a not-verified run.
 

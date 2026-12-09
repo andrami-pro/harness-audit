@@ -8,8 +8,11 @@
 // files its sessions under `<repo slug>--claude-worktrees-<name>`) that applies to this checkout:
 //   develop-phase  — the session ran in this checkout (its project folder is this checkout's slug);
 //   develop-spec   — one of its tickets was worked in this checkout (the ticket's workdir).
+// Runs are keyed by checkout, not by branch. A wrapper-launched waves run is recognised by its result, not its name.
 // commit is denied while that run is newer than HEAD (its unverified work is what would be committed); push is
-// denied while an unpushed commit is newer than that run. A later verified run lifts the block.
+// denied while an unpushed commit is newer than that run. A later verified run lifts the block; a rejected run or a
+// ticket that never started changes nothing. The folder judged is the command's own (`cd <dir> &&`, `git -C <dir>`).
+// Only the 40 newest run records of the repo are read.
 //
 // Deliberate bypass: HARNESS_ALLOW_UNVERIFIED=1 in front of the command (or in the environment).
 // No network, no tokens. Anything unexpected (not a repo, unreadable files): allow, silently.
@@ -23,7 +26,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const PROJECTS = process.env.HARNESS_PROJECTS_DIR || path.join(os.homedir(), '.claude', 'projects');
-const GIT_OP = /(?:^|[;&|(]\s*|\n\s*)(?:[A-Za-z_]\w*=\S*\s+)*git\s+((?:-C\s+\S+\s+|-c\s+\S+\s+|--?[\w-]+(?:=\S+)?\s+)*)(commit|push)(?![\w-])/;
+const GIT_OP = /(?:^|[;&|(]\s*|\n\s*)(?:[A-Za-z_]\w*=\S*\s+)*git\s+((?:-C\s+(?:"[^"]*"|'[^']*'|\S+)\s+|-c\s+\S+\s+|--?[\w-]+(?:=\S+)?\s+)*)(commit|push)(?![\w-])/;
 const BYPASS = /(?:^|[\s;&|(])HARNESS_ALLOW_UNVERIFIED=1\b/;
 const MAX_RUNS = 40;
 
@@ -53,24 +56,42 @@ function runFiles(mainRoot) {
   return files.sort((a, b) => b.mtime - a.mtime).slice(0, MAX_RUNS);
 }
 
-// { at, unverified, what } when the run applies to this checkout, else null.
+// { at, unverified, what } when the run applies to this checkout and says whether its work was verified, else null.
+// A run that says nothing about verification (rejected by the reviews, a ticket that never started) neither sets nor
+// lifts a block.
 function judge(rec, dir, top) {
   const name = String(rec.workflowName || '');
   if (rec.status !== 'completed' || !/develop-(phase|spec)/.test(name)) return null;
   const r = rec.result || {};
   const start = Number(rec.startTime) || Date.parse(rec.timestamp) || 0;
   const at = start + (Number(rec.durationMs) || 0);
-  if (/develop-spec/.test(name)) {
+  // A project wrapper is always named develop-phase, even when it ran the waves: the result's shape decides.
+  const waves = /develop-spec/.test(name) || (Array.isArray(r.tickets) && r.verification === undefined && r.approved === undefined);
+  if (waves) {
     const t = (r.tickets || []).find((x) => x && x.workdir && path.resolve(x.workdir) === top);
     if (!t) return null;
-    const unverified = (t.run && t.run.verification === 'not-verified') || /^NO VERIFICADA/.test(String(t.reason || ''));
-    return { at, unverified, what: `develop-spec, ticket ${t.id}: ${String(t.reason || '').split('\n')[0].slice(0, 240)}` };
+    const reason = String(t.reason || '').split('\n')[0].slice(0, 240);
+    if ((t.run && t.run.verification === 'not-verified') || /^NO VERIFICADA/.test(reason)) return { at, unverified: true, what: `develop-spec, ticket ${t.id}: ${reason}` };
+    if (t.status === 'done' || (t.run && t.run.verification === 'verified')) return { at, unverified: false, what: '' };
+    return null;
   }
   if (dir !== slugOf(top)) return null;
   // Runs from before loops 1.12.1 carry no verification field: approved with a preflight that did not pass is the same thing.
-  const unverified = r.verification === 'not-verified' || (r.verification === undefined && r.approved === true && r.preflightPassed === false);
+  const v = r.verification !== undefined ? r.verification
+    : r.approved === true ? (r.preflightPassed === false ? 'not-verified' : r.preflightPassed === true ? 'verified' : null) : null;
+  if (v !== 'verified' && v !== 'not-verified') return null;
   const summary = String((r.handoff && r.handoff.summary) || '').split('\n')[0].slice(0, 240);
-  return { at, unverified, what: `develop-phase: ${summary}` };
+  return { at, unverified: v === 'not-verified', what: `develop-phase: ${summary}` };
+}
+
+// The folder a git command acts on: the last `cd <dir>` before it in the same command, then its `-C <dir>`.
+const unquote = (s) => s.replace(/^(["'])(.*)\1$/, '$2').replace(/^~(?=\/|$)/, os.homedir());
+function targetDir(command, m, base) {
+  let dir = base;
+  const before = command.slice(0, m.index + m[0].indexOf('git'));
+  for (const c of before.matchAll(/(?:^|[;&|(]\s*|\n\s*)cd\s+("[^"]*"|'[^']*'|[^\s;&|)]+)/g)) dir = path.resolve(dir, unquote(c[1]));
+  for (const c of m[1].matchAll(/-C\s+("[^"]*"|'[^']*'|\S+)/g)) dir = path.resolve(dir, unquote(c[1]));
+  return dir;
 }
 
 function lastRun(mainRoot, top) {
@@ -97,8 +118,7 @@ function main(raw) {
   if (typeof command !== 'string') return;
   const m = GIT_OP.exec(command);
   if (!m || BYPASS.test(command) || process.env.HARNESS_ALLOW_UNVERIFIED === '1') return;
-  const dirArg = /-C\s+(\S+)/.exec(m[1]);
-  const cwd = path.resolve(p.cwd || process.cwd(), dirArg ? dirArg[1] : '.');
+  const cwd = targetDir(command, m, path.resolve(p.cwd || process.cwd()));
   let top, mainRoot;
   try {
     top = path.resolve(git(cwd, ['rev-parse', '--show-toplevel']));

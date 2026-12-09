@@ -1502,6 +1502,10 @@ check('ci-watch says when main is red, stays silent when green or when gh is abs
 //   push never checked .......... "a push carrying a commit made after the NO VERIFICADA run was not denied (push: got [false,false])"
 //   checkout filter dropped ..... "a run filed under another checkout (a worktree session) blocked this one (otherCheckout: got true)"
 //   bypass ignored .............. "HARNESS_ALLOW_UNVERIFIED=1 … did not let the commit through (bypass: got [true,true])"
+//   waves routed by name only ... "a waves run recorded under a project wrapper's name (develop-phase) … (wrapper: got [true,false])"
+//   a rejected run lifts ........ "a later run the reviews rejected lifted the block, though it verified nothing (rejected: got false)"
+//   `cd <dir> &&` ignored ....... "… was not judged against <repo> (dashC: got [true,true,false,false])"
+//   quotes kept on -C ........... "… was not judged against <repo> (dashC: got [true,false,true,true])"
 check('unverified-guard denies commit and push after a NO VERIFICADA mission, allows them after a verified one or on purpose', () => {
   const script = path.join(ROOT, 'plugins/harness-guards/scripts/hooks/unverified-guard.js');
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'harness-nv-')));
@@ -1540,7 +1544,12 @@ check('unverified-guard denies commit and push after a NO VERIFICADA mission, al
     got.commit = [c.code, c.denied, /NO VERIFICADA/.test(c.reason), /SKIP: stripe \(no key\)/.test(c.reason), /HARNESS_ALLOW_UNVERIFIED=1/.test(c.reason), c.err];
     got.other = [run('git status').denied, run('git commit-tree x').denied, run('echo "git commit later"').denied, run('git log --grep "git push"').denied];
     got.bypass = [run('HARNESS_ALLOW_UNVERIFIED=1 git commit -m x').denied, run('git commit -m x', { HARNESS_ALLOW_UNVERIFIED: '1' }).denied];
-    got.dashC = run(`git -C ${repo} commit -m x`, {}, tmp).denied;
+    got.dashC = [run(`git -C ${repo} commit -m x`, {}, tmp).denied, run(`git -C "${repo}" commit -m x`, {}, tmp).denied,
+      run(`cd ${repo} && git add -A && git commit -m x`, {}, tmp).denied, run(`cd ${tmp} && git -C repo commit -m x`).denied];
+    // A run the reviews rejected says nothing about verification: it does not lift the block.
+    wf(slug(repo), { workflowName: 'develop-phase', startTime: Date.parse('2026-12-02T10:30:00Z'),
+      result: { approved: false, verification: null, preflightPassed: false, handoff: { status: 'blocked', summary: 'The review still rejects' } } });
+    got.rejected = run('git commit -m x').denied;
     // Nothing unpushed is newer than the run: push carries no unverified work. A commit made after it (by bypass) is.
     got.pushOld = run('git push origin main').denied;
     commitAt('2026-12-02T11:00:00Z');
@@ -1558,19 +1567,30 @@ check('unverified-guard denies commit and push after a NO VERIFICADA mission, al
       result: { tickets: [{ id: '07', status: 'blocked', workdir: repo, reason: 'NO VERIFICADA — preflight skipped ⊘ e2e', run: { verification: 'not-verified' } }] } });
     const s = run('git commit -m v');
     got.spec = [s.denied, /ticket 07/.test(s.reason), /⊘ e2e/.test(s.reason)];
+    // A project wrapper records the waves under its own name, develop-phase: the result's shape decides. A done ticket lifts it.
+    wf(slug(repo), { workflowName: 'develop-phase', startTime: Date.parse('2026-12-04T12:00:00Z'),
+      result: { plan: {}, brief: '', tickets: [{ id: '08', status: 'blocked', workdir: repo, reason: 'NO VERIFICADA — preflight skipped SKIP live', run: { verification: 'not-verified' } }] } });
+    const w = run('git commit -m u');
+    got.wrapper = [w.denied, /ticket 08/.test(w.reason)];
+    wf(slug(repo), { workflowName: 'develop-phase', startTime: Date.parse('2026-12-04T14:00:00Z'),
+      result: { plan: {}, brief: '', tickets: [{ id: '08', status: 'done', workdir: repo, reason: null }] } });
+    got.wrapperDone = run('git commit -m t').denied;
     got.notRepo = run('git commit -m x', {}, tmp).denied;
     const want = {
       none: [false, false],
       commit: [0, true, true, true, true, ''],
       other: [false, false, false, false],
       bypass: [false, false],
-      dashC: true,
+      dashC: [true, true, true, true],
+      rejected: true,
       pushOld: false,
       commitAfter: false,
       push: [true, true],
       verified: [false, false],
       otherCheckout: false,
       spec: [true, true, true],
+      wrapper: [true, true],
+      wrapperDone: false,
       notRepo: false,
     };
     const why = {
@@ -1578,13 +1598,16 @@ check('unverified-guard denies commit and push after a NO VERIFICADA mission, al
       commit: 'a commit after a NO VERIFICADA develop-phase run was not denied, or the reason does not name the skipped check and the bypass, or the hook wrote to stderr',
       other: 'a Bash command that is not git commit/push was denied',
       bypass: 'HARNESS_ALLOW_UNVERIFIED=1 (in front of the command or in the environment) did not let the commit through',
-      dashC: 'git -C <repo> commit from another folder was not judged against <repo>',
+      dashC: 'git -C <repo> (bare or quoted) or cd <repo> && git commit from another folder was not judged against <repo>',
+      rejected: 'a later run the reviews rejected lifted the block, though it verified nothing',
       pushOld: 'a push with no commit newer than the unverified run was denied',
       commitAfter: 'once HEAD is newer than the unverified run (its work was committed on purpose), commit was still denied',
       push: 'a push carrying a commit made after the NO VERIFICADA run was not denied',
       verified: 'a later verified run did not lift the block',
       otherCheckout: 'a run filed under another checkout (a worktree session) blocked this one',
       spec: 'a develop-spec ticket worked in this checkout and ended NO VERIFICADA did not block, or its reason was not quoted',
+      wrapper: 'a waves run recorded under a project wrapper\'s name (develop-phase) with a NO VERIFICADA ticket in this checkout did not block',
+      wrapperDone: 'a later waves run that landed the ticket did not lift the block',
       notRepo: 'outside a git repo the guard denied',
     };
     for (const k of Object.keys(want)) {
