@@ -4,6 +4,19 @@ Every change to the harness that an operator can notice, newest first. Each entr
 not how it is built. Minor internal fixes live in the commits; they make the list only when they
 change behavior.
 
+## 2026-12-09 · catch-up puts CI on the VPS runner with the same gate (baseline 2026.12.09, guards 1.8.0)
+
+The baseline moves to 2026.12.09, so every project is told it is behind at its next session start.
+`/harness-guards:catch-up` now applies what odysseus went through in December:
+
+- **One workflow, at least the same gate.** CI runs the Stop hook's gate, plus the full suite if the gate skips it for
+  speed, only on push to `main` and on pull requests.
+- **On the VPS runner.** With a runner it uses `runs-on: [self-hosted, vps]` and no `sudo`. Without one, it still
+  proposes it (never `ubuntu-latest`) and tells the operator the root command that installs it, never running it.
+- **Inherited workflows** from an upstream are listed and proposed as manual or removed, so a push launches at most
+  3 workflows.
+- **A gate that fails, never warns**, when a tool is missing, and a worktree setup for missions.
+
 ## 2026-12-09 · No commit or push after a mission that was not verified (guards 1.7.0)
 
 Since loops 1.12.1 a run whose reviews approved but whose preflight skipped or failed a check says `NO VERIFICADA`

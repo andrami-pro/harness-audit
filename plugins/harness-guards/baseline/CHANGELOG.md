@@ -16,6 +16,24 @@ copy under `~/.claude/harness-baseline/`; an edit made in the copy is overwritte
 - 2026-11-25: the gate writes each run to `~/.claude/gate-log.ndjson`; `scripts/gate-stats.js` counts, per project,
   how many regressions it caught.
 
+## 2026.12.09
+
+What elsa-agents (odysseus) went through in December, made the rule for every project:
+
+- **CI is one workflow that runs at least the same gate as the Stop hook**, on push to `main` and on pull requests
+  only. It may add the full suite the gate leaves out for speed, never a separate list that skips what the gate checks.
+- **On the VPS runner when the repository has one** (`runs-on: [self-hosted, vps]`, no `sudo` in the workflow: it
+  checks the system tools and fails with the install command, which the operator runs). Without one, catch-up still
+  proposes the VPS runner, never `ubuntu-latest`, and tells the operator to install it as root
+  (`~/.claude/skills/lanzar-vps/install-runner.sh <repo>`); it never does it itself. The free Actions quota is
+  shared by every repository of the account, and one repository used it up in November.
+- **Inherited workflows** from an upstream are listed with a one-line reason each and proposed as manual
+  (`workflow_dispatch`) or removed: a push launches at most 3 workflows.
+- **The gate fails, never warns, when a tool is missing**, and missions get a worktree setup that installs the
+  dependencies (`worktreeSetup` in develop-spec). Four approved missions had ended "NOT VERIFIED (2 skipped)"
+  because pytest was not in the worktree.
+- `gh` always gets `owner/repo` from the `origin` remote: in a fork, `gh` without `-R` answers for the upstream.
+
 ## 2026.11.13
 
 - Deny rules committed in `.claude/settings.json` (the list is `deny.json`), so they travel to cloud sessions.
