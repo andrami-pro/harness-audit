@@ -1,6 +1,6 @@
 # 02 — Guard: no commit ni push tras una misión no verificada
 
-Status: ready-for-agent
+Status: done
 Blocked by: 01
 
 Contexto común: `docs/harness-dev/coaching-2026-12-06.md` (chequeo y plan del 2026-12-06).
@@ -14,3 +14,7 @@ qué check se saltó y cómo saltarse el guard a propósito (variable de entorno
 
 ## Criterios de aceptación
 - Fixture: con un wf no verificado, el hook bloquea `git push`; con uno verificado, deja pasar.
+
+## Comments
+
+- 2026-12-09: hecho. `unverified-guard` (PreToolUse Bash) en guards 1.7.0. Bloquea commit y push tras una misión NO VERIFICADA de este checkout; se salta con `HARNESS_ALLOW_UNVERIFIED=1`. validate.js 96/100 (4 sin correr: clave de API o private-terms.json). Revisión independiente: aprobada en la tercera vuelta (waves lanzadas por wrapper, reintento en curso, `cd`/`-C`).
