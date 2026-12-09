@@ -102,7 +102,7 @@ const SPLIT = {
     skills: [],
     commands: ['catch-up', 'dashboard-harness', 'session-review'],
     agents: [],
-    hooks: ['baseline-check', 'block-no-verify', 'ci-watch', 'destructive-guard', 'loop-telemetry', 'project-gate', 'quota-watch', 'repeat-tool-guard', 'secret-scan', 'weekly-review'],
+    hooks: ['baseline-check', 'block-no-verify', 'ci-watch', 'destructive-guard', 'loop-telemetry', 'project-gate', 'quota-watch', 'repeat-tool-guard', 'secret-scan', 'unverified-guard', 'weekly-review'],
   },
 };
 // A module two plugins need ships in each of them, byte for byte; the first plugin listed holds the
@@ -243,7 +243,7 @@ check('each plugin is self-contained: copied alone, every path it names resolves
     }
   });
   const totals = Object.entries(union).map(([k, v]) => `${v.length} ${k}`).join(', ');
-  if (totals !== '1 skills, 7 commands, 7 agents, 13 hooks') throw new Error(`the three plugins ship ${totals}; expected 1 skills, 7 commands, 7 agents, 13 hooks (2.9.0's 6 commands and 7 hooks, sync-workflows, weekly-review, quota-watch, the baseline: catch-up, baseline-check, project-gate, and ci-watch)`);
+  if (totals !== '1 skills, 7 commands, 7 agents, 14 hooks') throw new Error(`the three plugins ship ${totals}; expected 1 skills, 7 commands, 7 agents, 14 hooks (2.9.0's 6 commands and 7 hooks, sync-workflows, weekly-review, quota-watch, the baseline: catch-up, baseline-check, project-gate, ci-watch and unverified-guard)`);
   return `${lines.join(' · ')} — union ${totals}`;
 });
 
@@ -1490,6 +1490,110 @@ check('ci-watch says when main is red, stays silent when green or when gh is abs
     fs.rmSync(tmp, { recursive: true, force: true });
   }
   return 'parseOrigin · red notice with streak start · log keys + no duplicates · silent on green, gh absent, gh failing, non-GitHub origin · push notes HEAD without gh · next start clears it';
+});
+
+// Ticket verificacion-ci-panel/02: the loop already refuses to commit an approved run whose preflight skipped, but the
+// main conversation committed and pushed such runs by hand (4 of 4 times in one project). unverified-guard denies
+// `git commit` while the last mission for this checkout is NO VERIFICADA and newer than HEAD, and `git push` while an
+// unpushed commit is newer than it. A later verified run, or HARNESS_ALLOW_UNVERIFIED=1, lets it through. No network.
+//
+// Negative controls (2026-12-09, each applied to unverified-guard.js, observed, reverted — all exit 1):
+//   verification ignored ........ "a commit after a NO VERIFICADA develop-phase run was not denied … (commit: got [0,false,…])"
+//   push never checked .......... "a push carrying a commit made after the NO VERIFICADA run was not denied (push: got [false,false])"
+//   checkout filter dropped ..... "a run filed under another checkout (a worktree session) blocked this one (otherCheckout: got true)"
+//   bypass ignored .............. "HARNESS_ALLOW_UNVERIFIED=1 … did not let the commit through (bypass: got [true,true])"
+check('unverified-guard denies commit and push after a NO VERIFICADA mission, allows them after a verified one or on purpose', () => {
+  const script = path.join(ROOT, 'plugins/harness-guards/scripts/hooks/unverified-guard.js');
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'harness-nv-')));
+  try {
+    const repo = path.join(tmp, 'repo');
+    const projects = path.join(tmp, 'projects');
+    const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', stdio: 'pipe' }).trim();
+    fs.mkdirSync(repo);
+    git('init', '-q', '-b', 'main');
+    const commitAt = (iso) => execFileSync('git', ['-C', repo, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', iso],
+      { env: { ...process.env, GIT_COMMITTER_DATE: iso, GIT_AUTHOR_DATE: iso }, stdio: 'pipe' });
+    commitAt('2026-12-01T10:00:00Z');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    const slug = (p) => fs.realpathSync(p).replace(/[/.]/g, '-');
+    let n = 0;
+    const wf = (dir, rec) => {
+      const d = path.join(projects, dir, `sess-${n}`, 'workflows');
+      fs.mkdirSync(d, { recursive: true });
+      const file = path.join(d, `wf_${n++}.json`);
+      fs.writeFileSync(file, JSON.stringify({ status: 'completed', durationMs: 60000, ...rec }));
+      return file;
+    };
+    const phase = (iso, verification, summary) => ({ workflowName: 'develop-phase', startTime: Date.parse(iso),
+      result: { approved: true, verification, preflightPassed: verification === 'verified', handoff: { status: verification === 'verified' ? 'complete' : 'continue', summary } } });
+    const run = (command, extra = {}, cwd = repo) => {
+      const r = require('node:child_process').spawnSync('node', [script], {
+        input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command } }),
+        env: { PATH: process.env.PATH, HOME: tmp, HARNESS_PROJECTS_DIR: projects, ...extra }, encoding: 'utf8' });
+      const out = r.stdout ? JSON.parse(r.stdout) : null;
+      return { code: r.status, err: r.stderr, denied: out?.hookSpecificOutput?.permissionDecision === 'deny', reason: out?.hookSpecificOutput?.permissionDecisionReason || '' };
+    };
+    const got = {};
+    got.none = [run('git commit -m x').denied, run('git push').denied];
+    wf(slug(repo), phase('2026-12-02T10:00:00Z', 'not-verified', 'NO VERIFICADA — preflight skipped SKIP: stripe (no key). The code review passed after 1 iteration(s); nothing was committed'));
+    const c = run('git add -A && git commit -m "feat: x"');
+    got.commit = [c.code, c.denied, /NO VERIFICADA/.test(c.reason), /SKIP: stripe \(no key\)/.test(c.reason), /HARNESS_ALLOW_UNVERIFIED=1/.test(c.reason), c.err];
+    got.other = [run('git status').denied, run('git commit-tree x').denied, run('echo "git commit later"').denied, run('git log --grep "git push"').denied];
+    got.bypass = [run('HARNESS_ALLOW_UNVERIFIED=1 git commit -m x').denied, run('git commit -m x', { HARNESS_ALLOW_UNVERIFIED: '1' }).denied];
+    got.dashC = run(`git -C ${repo} commit -m x`, {}, tmp).denied;
+    // Nothing unpushed is newer than the run: push carries no unverified work. A commit made after it (by bypass) is.
+    got.pushOld = run('git push origin main').denied;
+    commitAt('2026-12-02T11:00:00Z');
+    got.commitAfter = run('git commit -m y').denied;
+    const p = run('git push origin main');
+    got.push = [p.denied, /git push blocked/.test(p.reason)];
+    // A later verified run lifts both.
+    wf(slug(repo), phase('2026-12-02T12:00:00Z', 'verified', 'Code review approved after 1 iteration(s); preflight PASS'));
+    got.verified = [run('git commit -m z').denied, run('git push').denied];
+    // A run in another checkout of the same repo (a worktree session) does not block this one.
+    wf(`${slug(repo)}--claude-worktrees-other`, phase('2026-12-03T10:00:00Z', 'not-verified', 'NO VERIFICADA — preflight FAIL (exit 1)'));
+    got.otherCheckout = run('git commit -m w').denied;
+    // A develop-spec ticket worked in this checkout counts; its reason is quoted.
+    wf(slug(repo), { workflowName: 'develop-spec', startTime: Date.parse('2026-12-04T10:00:00Z'),
+      result: { tickets: [{ id: '07', status: 'blocked', workdir: repo, reason: 'NO VERIFICADA — preflight skipped ⊘ e2e', run: { verification: 'not-verified' } }] } });
+    const s = run('git commit -m v');
+    got.spec = [s.denied, /ticket 07/.test(s.reason), /⊘ e2e/.test(s.reason)];
+    got.notRepo = run('git commit -m x', {}, tmp).denied;
+    const want = {
+      none: [false, false],
+      commit: [0, true, true, true, true, ''],
+      other: [false, false, false, false],
+      bypass: [false, false],
+      dashC: true,
+      pushOld: false,
+      commitAfter: false,
+      push: [true, true],
+      verified: [false, false],
+      otherCheckout: false,
+      spec: [true, true, true],
+      notRepo: false,
+    };
+    const why = {
+      none: 'with no mission recorded the guard denied a commit or push',
+      commit: 'a commit after a NO VERIFICADA develop-phase run was not denied, or the reason does not name the skipped check and the bypass, or the hook wrote to stderr',
+      other: 'a Bash command that is not git commit/push was denied',
+      bypass: 'HARNESS_ALLOW_UNVERIFIED=1 (in front of the command or in the environment) did not let the commit through',
+      dashC: 'git -C <repo> commit from another folder was not judged against <repo>',
+      pushOld: 'a push with no commit newer than the unverified run was denied',
+      commitAfter: 'once HEAD is newer than the unverified run (its work was committed on purpose), commit was still denied',
+      push: 'a push carrying a commit made after the NO VERIFICADA run was not denied',
+      verified: 'a later verified run did not lift the block',
+      otherCheckout: 'a run filed under another checkout (a worktree session) blocked this one',
+      spec: 'a develop-spec ticket worked in this checkout and ended NO VERIFICADA did not block, or its reason was not quoted',
+      notRepo: 'outside a git repo the guard denied',
+    };
+    for (const k of Object.keys(want)) {
+      if (JSON.stringify(got[k]) !== JSON.stringify(want[k])) throw new Error(`${why[k]} (${k}: got ${JSON.stringify(got[k])})`);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  return 'NO VERIFICADA run newer than HEAD → commit denied, naming the skip and the bypass · push denied only with a newer unpushed commit · verified run, other checkout, bypass, not a repo → allowed';
 });
 
 check('dashboard-harness runs the script and never parses transcripts itself', () => {

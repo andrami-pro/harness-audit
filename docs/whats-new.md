@@ -4,6 +4,20 @@ Every change to the harness that an operator can notice, newest first. Each entr
 not how it is built. Minor internal fixes live in the commits; they make the list only when they
 change behavior.
 
+## 2026-12-09 · No commit or push after a mission that was not verified (guards 1.7.0)
+
+Since loops 1.12.1 a run whose reviews approved but whose preflight skipped or failed a check says `NO VERIFICADA`
+and commits nothing. The main conversation could still commit and push that work by hand, and in elsa-agents it did,
+4 times out of 4.
+
+- **`unverified-guard`** (PreToolUse, Bash) denies `git commit` while the last develop-phase or develop-spec run for
+  this checkout ended not verified and is newer than `HEAD`, and `git push` while an unpushed commit is newer than that
+  run. The message names the skipped check.
+- **Which run counts:** a develop-phase run from a session in this checkout, or a develop-spec ticket worked in it.
+  A run in another worktree of the same repo does not block this one. A later verified run lifts the block.
+- **On purpose:** `HARNESS_ALLOW_UNVERIFIED=1` in front of the command (or in the environment). It reads only local
+  files: no network, no tokens. Pi has no hook layer; its runner already exits 1 on a not-verified run.
+
 ## 2026-12-09 · The CI result comes back to the session (guards 1.6.0)
 
 Nothing in the harness read CI after a push: a red `main` went unnoticed until someone opened GitHub.
