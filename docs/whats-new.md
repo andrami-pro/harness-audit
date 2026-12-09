@@ -15,7 +15,7 @@ and commits nothing. The main conversation could still commit and push that work
   run. The message names the skipped check.
 - **Which run counts:** a develop-phase run from a session in this checkout, or a develop-spec ticket worked in it
   (also when a project wrapper recorded the waves as develop-phase). A run in another worktree of the same repo does
-  not block this one. A later verified run, or a landed ticket, lifts the block; a rejected run changes nothing. The
+  not block this one. A later verified run, or a landed ticket, lifts the block; a rejected run changes nothing, and a retry still in progress commits its own work. The
   folder judged is the command's own: `cd <dir> && git commit` and `git -C "<dir>"` count as `<dir>`.
 - **On purpose:** `HARNESS_ALLOW_UNVERIFIED=1` in front of the command (or in the environment). It reads only local
   files: no network, no tokens. Pi has no hook layer; its runner already exits 1 on a not-verified run.
