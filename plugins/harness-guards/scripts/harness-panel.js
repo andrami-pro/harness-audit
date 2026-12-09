@@ -4,7 +4,7 @@
 // no model. It counts; it never quotes a prompt, so the page can be shown to someone else.
 //
 //   node harness-panel.js [--since 60d] [--lang en|es] [--out <file>] [--open] [--web-fonts]
-//                         [--quota-file <json>] [--no-coach] [--json]
+//                         [--quota-file <json>] [--no-coach] [--ci-billing] [--json]
 //   node harness-panel.js --coach-brief [--lang es]   the task and the evidence for the agent that writes the coach notes
 //
 // The coach notes: ~/.claude/harness-coach.json (HARNESS_COACH_FILE) holds what a model wrote after reading how
@@ -16,6 +16,10 @@
 // carries no data). Without it the page uses the fonts installed on the machine.
 // --quota-file: a JSON snapshot { at, rate_limits: { seven_day: { used_percentage, resets_at } } }, the
 // shape Claude Code hands a statusline. HARNESS_QUOTA_FILE sets it too.
+// Missions: one row per ticket a loop worked (loop-stats.js missionsOf), priced from its seats' transcripts. Whether its
+// commit passed CI comes from ~/.claude/ci-log.ndjson (HARNESS_CI_LOG), which ci-watch writes; without it the CI figures
+// say they have no data instead of guessing. --ci-billing asks `gh` for this month's Actions minutes: the one network call
+// the script can make, and only when asked.
 //
 // What the numbers are not: a comparison with a session that had no harness. They say what the harness
 // did (caught, delivered, blocked) and how the operator worked, from what was logged.
@@ -25,7 +29,8 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
+const { missionsOf } = require('./loop-stats.js');
 
 const argv = process.argv.slice(2);
 const flag = (n) => { const i = argv.indexOf(n); return i === -1 ? undefined : argv[i + 1]; };
@@ -40,6 +45,7 @@ const CUTOFF = NOW - DAYS * 86400000;
 const PROJECTS = process.env.HARNESS_PROJECTS_DIR || path.join(HOME, '.claude', 'projects');
 const GATE_LOG = process.env.HARNESS_GATE_LOG || path.join(HOME, '.claude', 'gate-log.ndjson');
 const QUOTA = flag('--quota-file') || process.env.HARNESS_QUOTA_FILE;
+const CI_LOG = process.env.HARNESS_CI_LOG || path.join(HOME, '.claude', 'ci-log.ndjson');
 const COACH = process.env.HARNESS_COACH_FILE || path.join(HOME, '.claude', 'harness-coach.json');
 const OUT = flag('--out') || path.join(process.env.XDG_CACHE_HOME || path.join(HOME, '.cache'), 'harness-audit', 'panel', 'index.html');
 
@@ -113,13 +119,51 @@ function scanFile(file) {
 
 let dirs = [];
 try { dirs = fs.readdirSync(PROJECTS, { withFileTypes: true }).filter((e) => e.isDirectory()); } catch { /* no transcripts on this machine */ }
+const missions = [];
 for (const dir of dirs) {
   let files = [];
   try { files = fs.readdirSync(path.join(PROJECTS, dir.name)).filter((f) => f.endsWith('.jsonl')); } catch { continue; }
   for (const f of files) {
     const full = path.join(PROJECTS, dir.name, f);
-    try { if (fs.statSync(full).mtimeMs >= CUTOFF) scanFile(full); } catch { /* unreadable: skipped */ }
+    try { if (fs.statSync(full).mtimeMs < CUTOFF) continue; scanFile(full); } catch { continue; /* unreadable: skipped */ }
+    // A worktree's slug carries its project's slug in front, so its missions count under that project.
+    const project = dir.name.split('--claude-worktrees-')[0];
+    try { for (const m of missionsOf(full.slice(0, -6))) if (Date.parse(m.at) >= CUTOFF) missions.push({ ...m, project }); } catch { /* a run record this reader cannot parse is skipped */ }
   }
+}
+
+// ---- CI ------------------------------------------------------------------------------------------------
+// ci-log rows: { ts, repo, branch, sha, workflow, conclusion, minutes }. A commit is green when its latest row says success.
+const ci = { rows: 0, bySha: new Map(), repos: new Map() };
+try {
+  for (const line of fs.readFileSync(CI_LOG, 'utf8').split('\n')) {
+    if (!line) continue;
+    let r; try { r = JSON.parse(line); } catch { continue; }
+    const t = Date.parse(r.ts); if (!(t >= CUTOFF) || !r.sha) continue;
+    ci.rows += 1;
+    const prev = ci.bySha.get(r.sha);
+    if (!prev || Date.parse(prev.ts) <= t) ci.bySha.set(r.sha, r);
+    const s = ci.repos.get(r.repo) || { redDays: new Set(), minutes: 0, runs: 0 };
+    s.runs += 1; s.minutes += Number(r.minutes) || 0;
+    if (r.branch === 'main' && r.conclusion && r.conclusion !== 'success') s.redDays.add(String(r.ts).slice(0, 10));
+    ci.repos.set(r.repo, s);
+  }
+} catch { /* no CI log yet */ }
+// A ticket's commit may be recorded short; CI records the full sha.
+const ciOf = (sha) => { if (!sha) return null; const hit = ci.bySha.get(sha); if (hit) return hit; for (const [k, v] of ci.bySha) if (k.startsWith(sha) || sha.startsWith(k)) return v; return null; };
+for (const m of missions) { const r = ciOf(m.commit); m.ci = r ? (r.conclusion === 'success' ? 'green' : 'red') : null; }
+
+let billing = null;
+if (has('--ci-billing')) {
+  try {
+    const gh = (a) => execFileSync('gh', a, { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'] });
+    const user = gh(['api', 'user', '-q', '.login']).trim();
+    const now = new Date();
+    const u = JSON.parse(gh(['api', `/users/${user}/settings/billing/usage?year=${now.getUTCFullYear()}&month=${now.getUTCMonth() + 1}`]));
+    const items = (u.usageItems || []).filter((i) => i && i.product === 'actions');
+    billing = { minutes: Math.round(items.filter((i) => i.unitType === 'minutes' || i.unitType === 'Minutes').reduce((n, i) => n + (Number(i.quantity) || 0), 0)),
+      billed: Math.round(items.reduce((n, i) => n + (Number(i.netAmount) || 0), 0) * 100) / 100, free: 2000 };
+  } catch { /* gh missing, not logged in, or the endpoint refused: the line is left out */ }
 }
 
 // ---- waves runs -----------------------------------------------------------------------------------
@@ -253,7 +297,30 @@ const data = {
     widths: [1, 2, 3, 4].map((w) => spec.widths.get(w) || 0), tickets: spec.tickets, withBlocker: spec.withBlocker },
   gate: { catches: gate.catches, fixed: gate.fixed, since: gate.first ? new Date(gate.first).toISOString().slice(0, 10) : null, repos: [...gate.repos.entries()].map(([repo, s]) => [repo, s.catches]).filter(([, n]) => n).sort((a, b) => b[1] - a[1]).slice(0, 5) },
   topSkills, unused, quota, coach: coach ? { insights: coach.insights.length, ageDays: coach.ageDays } : null,
+  missions: missionStats(),
+  ci: { logged: ci.rows, repos: [...ci.repos.entries()].map(([repo, s]) => ({ repo, redDays: s.redDays.size, minutes: Math.round(s.minutes), runs: s.runs })).sort((a, b) => b.redDays - a.redDays || b.minutes - a.minutes), billing },
 };
+function missionStats() {
+  const money = (n) => Math.round(n * 100) / 100;
+  const approved = missions.filter((m) => m.approved);
+  const verified = approved.filter((m) => m.verified);
+  const checked = approved.filter((m) => m.ci);
+  const green = checked.filter((m) => m.ci === 'green');
+  const spent = missions.reduce((n, m) => n + m.costUsd, 0);
+  // Rounds after the first are rework: the reviewer said no and the ticket went round again.
+  const rework = missions.reduce((n, m) => n + Object.entries(m.costByRound || {}).filter(([k]) => Number(k) > 1).reduce((a, [, v]) => a + v, 0), 0);
+  const per = (n) => (n ? money(spent / n) : null);
+  const byProject = new Map();
+  for (const m of missions) { const p = byProject.get(m.project) || { project: m.project, tickets: 0, approved: 0, verified: 0, green: 0, costUsd: 0 }; p.tickets += 1; p.approved += m.approved ? 1 : 0; p.verified += m.verified ? 1 : 0; p.green += m.ci === 'green' ? 1 : 0; p.costUsd += m.costUsd; byProject.set(m.project, p); }
+  return {
+    tickets: missions.length, approved: approved.length, verified: verified.length, ciChecked: checked.length, ciGreen: green.length,
+    greenPct: checked.length ? Math.round((green.length / checked.length) * 100) : null,
+    spentUsd: money(spent), reworkUsd: money(rework), reworkPct: spent ? Math.round((rework / spent) * 100) : 0,
+    perApproved: per(approved.length), perVerified: per(verified.length), perGreen: per(green.length),
+    unpriced: missions.filter((m) => !m.priced).length,
+    projects: [...byProject.values()].map((p) => ({ ...p, costUsd: money(p.costUsd) })).sort((a, b) => b.costUsd - a.costUsd).slice(0, 6),
+  };
+}
 if (has('--json')) { console.log(JSON.stringify(data, null, 2)); process.exit(0); }
 
 // ---- words ---------------------------------------------------------------------------------------
@@ -274,6 +341,11 @@ const T = {
     use: 'What you actually use', noSkills: 'No skill was invoked in this window.', unused: (n) => `${n} harness commands with no use: `, allUsed: 'Every harness command was used at least once.',
     gate: 'The gate, by project', quota: 'Weekly quota', quotaSub: (q) => `${q.used}% used with ${q.elapsed}% of the week gone. ${q.daysLeft} days left.`, quotaOk: 'On pace.', quotaHot: (n) => `${n} points ahead of the week: consider economy mode.`,
     foot: 'Counted from local transcripts and the gate log. Nothing here compares against a session without the harness.',
+    head: 'Approved missions whose commit passed CI', headSub: (g, c, a) => `${g} of ${c} checked in CI · ${a} approved in all.`, headNone: (a) => `No CI result logged yet for the ${a} approved missions: ci-watch starts the count.`,
+    missions: 'Missions', missionsSub: (t) => `${t} tickets worked by a loop, worktrees included.`, mApproved: 'Approved by the loop', mVerified: 'Approved with every check run', mGreen: 'Green in CI', mNoCi: 'no CI data',
+    ciTitle: 'CI by repository', ciNone: 'No CI run logged in this window: ci-watch fills this block.', ciRow: (r) => `${r.redDays} day(s) with main red · ${r.minutes} min`,
+    billing: (b) => `This month: ${b.minutes} of ${b.free} free Actions minutes${b.billed ? `, $${b.billed} billed` : ''}.`,
+    costTitle: 'Cost per ticket', costSub: (s, r) => `$${s} spent on tickets. ${r}% of it went into second and later rounds.`, perApproved: 'Per approved ticket', perVerified: 'Per verified ticket', perGreen: 'Per ticket green in CI', byProject: 'By project', unpriced: (n) => `${n} ticket(s) ran a model with no list price: the cost is a floor.`,
   },
   es: {
     eyebrow: (n) => `Arnés · últimos ${n} días`, title: '¿Me está ayudando<br>mi arnés?', updated: (s) => `Actualizado ${new Date(NOW).toISOString().slice(0, 10)} · ${s} sesiones`,
@@ -291,6 +363,11 @@ const T = {
     use: 'Lo que de verdad usas', noSkills: 'Ningún skill invocado en este periodo.', unused: (n) => `${n} comandos del arnés sin uso: `, allUsed: 'Todos los comandos del arnés se usaron al menos una vez.',
     gate: 'El portero, por proyecto', quota: 'Cuota semanal', quotaSub: (q) => `${q.used} % usado con el ${q.elapsed} % de la semana transcurrido. Quedan ${String(q.daysLeft).replace('.', ',')} días.`, quotaOk: 'Vas a ritmo.', quotaHot: (n) => `${n} puntos por delante de la semana: considera el modo economía.`,
     foot: 'Contado desde los transcripts locales y el registro del portero. Nada aquí compara contra una sesión sin arnés.',
+    head: 'Misiones aprobadas cuyo commit pasó el CI', headSub: (g, c, a) => `${g} de ${c} comprobadas en CI · ${a} aprobadas en total.`, headNone: (a) => `Aún no hay resultado de CI para las ${a} misiones aprobadas: ci-watch empieza a contarlo.`,
+    missions: 'Misiones', missionsSub: (t) => `${t} tickets trabajados por un bucle, worktrees incluidos.`, mApproved: 'Aprobadas por el bucle', mVerified: 'Aprobadas con todas las pruebas ejecutadas', mGreen: 'Verdes en CI', mNoCi: 'sin datos de CI',
+    ciTitle: 'CI por repositorio', ciNone: 'Ninguna ejecución de CI registrada en este periodo: ci-watch llena este bloque.', ciRow: (r) => `${r.redDays} día(s) con main en rojo · ${r.minutes} min`,
+    billing: (b) => `Este mes: ${b.minutes} de ${b.free} minutos gratis de Actions${b.billed ? `, ${String(b.billed).replace('.', ',')} $ facturados` : ''}.`,
+    costTitle: 'Coste por ticket', costSub: (s, r) => `${s} $ gastados en tickets. El ${r} % se fue en segundas rondas y siguientes.`, perApproved: 'Por ticket aprobado', perVerified: 'Por ticket verificado', perGreen: 'Por ticket verde en CI', byProject: 'Por proyecto', unpriced: (n) => `${n} ticket(s) usaron un modelo sin precio de lista: el coste es un mínimo.`,
   },
 }[LANG];
 
@@ -316,6 +393,25 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 const fmt = (n) => (Number.isInteger(n) ? n.toLocaleString(LANG === 'es' ? 'de-DE' : 'en-US') : LANG === 'es' ? String(n).replace('.', ',') : String(n));
 const kpi = (label, value, sub, tone) => `<div class="card kpi"><span class="mono lab">${label}</span><span class="num ${tone}">${value}</span><span class="sub">${sub}</span></div>`;
 const bars = (rows, max) => rows.map(([label, n, tone]) => `<div class="bar"><span>${esc(label)}</span><div class="track"><i class="f-${tone || 'ok'}" style="width:${Math.max(2, Math.round((n / max) * 100))}%"></i></div></div><span class="mono n">${n}</span>`).join('');
+
+const M = data.missions;
+const usd = (n) => (n === null ? '—' : LANG === 'es' ? `${n.toFixed(2).replace('.', ',')} $` : `$${n.toFixed(2)}`);
+// `-home-u-projects-pro-projects-app` reads as `app`; anything that does not match that shape is shown whole.
+const projName = (slug) => slug.replace(/^-home-[^-]+-/, '').replace(/^(projects-)?(pro|personal)-projects-/, '').replace(/^Documents-/, '');
+const missionsHtml = `<section class="grid g3">
+<div class="card"><div><h2>${T.missions}</h2><p class="note" style="margin-top:6px">${T.missionsSub(M.tickets)}</p></div><div class="rows">
+<div><span>${T.mApproved}</span><span class="mono">${M.approved} / ${M.tickets}</span></div>
+<div><span>${T.mVerified}</span><span class="mono">${M.verified} / ${M.approved}</span></div>
+<div><span>${T.mGreen}</span><span class="mono">${M.ciChecked ? `${M.ciGreen} / ${M.ciChecked}` : T.mNoCi}</span></div></div></div>
+<div class="card"><div><h2>${T.costTitle}</h2><p class="note" style="margin-top:6px">${T.costSub(M.spentUsd.toFixed(0), M.reworkPct)}</p></div><div class="rows">
+<div><span>${T.perApproved}</span><span class="mono">${usd(M.perApproved)}</span></div>
+<div><span>${T.perVerified}</span><span class="mono">${usd(M.perVerified)}</span></div>
+<div><span>${T.perGreen}</span><span class="mono">${M.perGreen === null ? T.mNoCi : usd(M.perGreen)}</span></div></div>
+${M.projects.length ? `<span class="mono lab">${T.byProject}</span><div class="bars">${bars(M.projects.map((p) => [`${projName(p.project)} · ${p.approved}/${p.tickets}`, Math.round(p.costUsd), 'ok']), Math.max(1, Math.round(M.projects[0].costUsd)))}</div>` : ''}
+${M.unpriced ? `<p class="note">${T.unpriced(M.unpriced)}</p>` : ''}</div>
+<div class="card"><h2>${T.ciTitle}</h2>${data.ci.repos.length ? `<div class="rows">${data.ci.repos.slice(0, 6).map((r) => `<div><span>${esc(r.repo)}</span><span class="mono">${T.ciRow(r)}</span></div>`).join('')}</div>` : `<p class="note">${T.ciNone}</p>`}
+${data.ci.billing ? `<p class="note">${T.billing(data.ci.billing)}</p>` : ''}</div>
+</section>`;
 
 const causeRows = CAUSES.map(([k, , w]) => [T.cause[k], spec.causes[k], w ? 'ok' : 'warn']).filter(([, n]) => n).sort((a, b) => b[1] - a[1]);
 const maxW = Math.max(1, ...data.spec.widths);
@@ -358,6 +454,7 @@ footer{font-size:13px;color:var(--meta);border-top:1px solid var(--line);padding
 </style></head><body><main>
 <header><div><span class="mono eyebrow">${T.eyebrow(DAYS)}</span><h1>${T.title}</h1></div><span class="mono stamp">${T.updated(d.sessions)}</span></header>
 <section class="grid g4">
+${M.ciChecked ? kpi(T.head, `${M.greenPct}${LANG === 'es' ? ' %' : '%'}`, T.headSub(M.ciGreen, M.ciChecked, M.approved), M.greenPct >= 80 ? 'ok' : 'warn') : kpi(T.head, '—', T.headNone(M.approved), '')}
 ${spec.runs ? kpi(T.delivered, spec.landed, T.deliveredSub(spec.landed, spec.blocked), 'ok') : kpi(T.delivered, '—', T.noRuns, '')}
 ${gate.first ? kpi(T.caught, gate.catches, T.caughtSub(gate.fixed, data.gate.since), 'ok') : kpi(T.caught, '—', T.noGate, '')}
 ${waves ? kpi(T.perWave, fmt(data.spec.perWave), T.perWaveSub(data.spec.widths[0], waves), perWave < 1.7 ? 'warn' : 'ok') : kpi(T.perWave, '—', T.noPlans, '')}
@@ -367,6 +464,7 @@ ${coach ? `<section class="coach"><div><span class="mono eyebrow">${T.coachBy(es
 ${coach.insights.map((i, n) => `<article class="ins"><span class="no">${n + 1}</span><h3>${esc(i.title)}${i.applied ? ` <span class="mono done">${T.applied}</span>` : ''}</h3>
 <div class="body"><div><span class="mono lab">${T.evidence}</span><p>${esc(i.evidence || '')}</p></div><div><span class="mono lab">${T.action}</span><p>${esc(i.action)}</p></div></div>
 ${i.snippet ? `<div class="snip"><span class="mono lab">${T.kinds[i.kind] || T.kinds.habit}</span><pre>${esc(i.snippet)}</pre></div>` : ''}</article>`).join('\n')}${coach.followUp.length ? `<div class="card"><h2 style="font-size:22px;font-weight:600">${T.followUp}</h2><div class="rows">${coach.followUp.map((f) => `<div><span>${esc(f.title)}</span><span style="text-align:right;color:var(--dim)">${esc(f.verdict)}</span></div>`).join('')}</div></div>` : ''}</section>` : ''}
+${M.tickets ? missionsHtml : ''}
 ${proposal ? `<section class="prop"><div><span class="mono eyebrow">${T.proposal}</span><h2>${proposal[0]}</h2><p>${proposal[1]}</p></div><div><span class="mono cmd">${esc(proposal[2])}</span><span class="sub" style="color:rgba(250,250,246,.72)">${T.decide}</span></div></section>` : ''}
 <section class="grid g2">
 <div class="card"><div><h2>${T.why}</h2><p class="note" style="margin-top:6px">${causeRows.length ? T.whySub(friction, working) : T.noBlocks}</p></div>

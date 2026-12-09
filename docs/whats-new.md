@@ -4,7 +4,7 @@ Every change to the harness that an operator can notice, newest first. Each entr
 not how it is built. Minor internal fixes live in the commits; they make the list only when they
 change behavior.
 
-## 2026-12-06 · The CI result comes back to the session (guards 1.5.0)
+## 2026-12-09 · The CI result comes back to the session (guards 1.6.0)
 
 Nothing in the harness read CI after a push: a red `main` went unnoticed until someone opened GitHub.
 
@@ -12,9 +12,29 @@ Nothing in the harness read CI after a push: a red `main` went unnoticed until s
   `-R`, so a fork never answers for its upstream) and says one line when the newest verdict is red:
   «CI rojo en main: <workflow> en <sha>, desde <fecha>». Green, no `gh`, or `gh` failing: nothing.
 - **`~/.claude/ci-log.ndjson`** gets one line per run, `{ts, repo, branch, sha, workflow, conclusion, minutes}`,
-  never twice. The panel reads it.
+  never twice. The panel reads it, so its CI figures stop saying "no data".
 - **After a `git push`** (PostToolUse) the sha is noted in `~/.claude/ci-pending.ndjson` for the next session; that
   hook makes no network call.
+
+## 2026-12-08 · The panel shows what each ticket cost and whether its commit passed CI (guards 1.5.0)
+
+The check-up of 2026-12-06 found the panel blind to missions. They run in worktrees, which Claude Code files under
+another folder, so the panel said "no workflow runs". It also had no price for Opus 5.5, Fable 5.2 or Sonnet 5.5 and
+showed `n/a`. The A/B between the full harness and plain Opus needs one number above all: what a delivered ticket
+costs.
+
+- **Prices for the current models.** `loop-stats` prices Opus 5.5, Fable 5.2, Fable 5.1, Sonnet 5.5 and Haiku 5.5,
+  each with its own cache-read rate. The 5.x models read cache at 0.025x to 0.05x of input, not 0.1x.
+- **Worktrees count.** `loop-stats --project` and `--all` read `<project>--claude-worktrees-*` as part of the project.
+- **Three new blocks on the panel.** *Missions*: tickets a loop worked, approved, approved with every check run, and
+  green in CI. *Cost per ticket*: spend per approved, verified and CI-green ticket, the share that went into second
+  and later rounds, and the split by project. *CI by repository*: days with main red and minutes, from
+  `~/.claude/ci-log.ndjson`. `--ci-billing` adds this month's Actions minutes from `gh`.
+- **The headline figure** is the share of approved missions whose commit passed CI. It shows "no data" until ci-watch
+  (ticket 03) starts writing the CI log. It never guesses.
+
+A waves run lists every ticket in its folder, including those finished in earlier runs. A ticket counts only in the
+run where a seat worked on it, so it is never counted twice.
 
 ## 2026-12-01 · A ticket can ask for its own reviewer, and every seat takes an effort (loops 1.12.0)
 
