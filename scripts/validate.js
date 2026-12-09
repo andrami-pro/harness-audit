@@ -502,6 +502,42 @@ check('exactly 7 commands — 5 loops, 1 observer and the baseline catch-up — 
   return `${files.length} command(s), all with argument-hint`;
 });
 
+// Ticket verificacion-ci-panel/04: catch-up's CI step carries what odysseus learned in December. CI is one workflow
+// running the same gate as the Stop hook, only on push to main and on PRs, on the VPS runner when the repo has one
+// (installed by the operator as root, never by the agent), inherited workflows proposed as manual, a gate that fails
+// instead of warning, and a worktree setup for missions. The baseline VERSION moves so every project hears of it, and
+// the CHANGELOG says what the version brings.
+//
+// Negative controls (2026-12-09, each applied, observed, reverted — all exit 1):
+//   the runner rule removed from step 4 ......... "catch-up's CI step does not say: runs-on: [self-hosted, vps] when the repo has a runner"
+//   VERSION left at 2026.11.13 .................. "the baseline CHANGELOG has no entry for VERSION 2026.11.13 that says what it brings for CI …"
+check('catch-up CI step: one workflow with the same gate, VPS runner, inherited workflows manual, no skipped checks; the baseline says so', () => {
+  const text = read(commandPath('catch-up'));
+  const step = (text.split(/^4\. /m)[1] || '').split(/^5\. /m)[0];
+  const rules = [
+    [/same gate as the Stop hook/, 'one workflow runs the same gate as the Stop hook'],
+    [/push to `main` and on pull requests only/, 'CI runs on push to main and on pull requests only'],
+    [/actions\/runners --jq \.total_count/, 'how to tell whether the repo has its own runner'],
+    [/runs-on: \[self-hosted, vps\]/, 'runs-on: [self-hosted, vps] when the repo has a runner'],
+    [/no `sudo`/, 'no sudo in the workflow'],
+    [/install-runner\.sh <repo>`\); never do it yourself/, 'the operator installs the runner as root; the agent never does'],
+    [/`workflow_dispatch`/, 'inherited workflows proposed as manual (workflow_dispatch) or removed'],
+    [/at most 3 workflows/, 'a push launches at most 3 workflows'],
+    [/fails, never warns/, 'the gate fails, never warns, when a tool is missing'],
+    [/worktreeSetup/, 'missions get a worktree setup that installs the dependencies'],
+    [/`origin` remote/, 'owner/repo comes from the origin remote, not gh\'s default'],
+    [/do not push it/, 'the workflow is proposed, not pushed'],
+  ];
+  for (const [re, what] of rules) if (!re.test(step)) throw new Error(`catch-up's CI step does not say: ${what}`);
+  const version = read('plugins/harness-guards/baseline/VERSION').trim();
+  const log = read('plugins/harness-guards/baseline/CHANGELOG.md');
+  const entry = (log.split(new RegExp(`^## ${version.replace(/\./g, '\\.')}$`, 'm'))[1] || '').split(/^## /m)[0];
+  if (version <= '2026.11.13' || !/self-hosted, vps/.test(entry) || !/fails, never warns/.test(entry) || !/workflow_dispatch/.test(entry)) {
+    throw new Error(`the baseline CHANGELOG has no entry for VERSION ${version} that says what it brings for CI (VPS runner, inherited workflows, a gate that fails) — projects would not hear of it`);
+  }
+  return `${rules.length} rules in step 4 · baseline ${version} with its CHANGELOG entry`;
+});
+
 // The catalog table is the honesty-gated deliverable of F7 (DoD-3): a loop only gets a row once it has a
 // real recorded run. If the header survives but a body row is silently dropped by a later edit, this
 // check would still pass — that's an editorial risk, not a structural one, and out of scope for a command
