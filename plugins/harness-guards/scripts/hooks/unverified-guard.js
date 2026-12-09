@@ -103,9 +103,10 @@ function lastRun(mainRoot, top) {
   for (const { file, dir } of runFiles(mainRoot)) {
     let rec;
     try { rec = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { continue; }
-    if (/develop-(phase|spec)/.test(String(rec.workflowName || '')) && !['completed', 'killed', 'failed'].includes(rec.status)) {
-      runningSince = Math.max(runningSince, Number(rec.startTime) || Date.parse(rec.timestamp) || 0);
-    }
+    // A record stuck in progress for more than 12 h (a crash) is not a retry and must not switch the guard off for good.
+    const started = Number(rec.startTime) || Date.parse(rec.timestamp) || 0;
+    if (/develop-(phase|spec)/.test(String(rec.workflowName || '')) && !['completed', 'killed', 'failed'].includes(rec.status)
+      && started > Date.now() - 12 * 3600000) runningSince = Math.max(runningSince, started);
     const j = judge(rec, dir, top);
     if (j && (!best || j.at > best.at)) best = j;
   }
