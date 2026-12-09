@@ -47,6 +47,7 @@ The harness counts what it catches, on your machine only:
 | `harness-panel` | One page, one minute: what the gate caught, why waves tickets blocked, how parallel your plans are, what you never ran, one proposal for the week. Zero tokens |
 | `coach` (opt-in) | Once a week, one agent pass over ~5k tokens of your pushbacks: 3–6 observations, each with the rule to paste. Marks it Applied once it's in your `CLAUDE.md` |
 | `gate-stats` | Per project: how many turns the gate stopped on a failing tree, and how many got fixed before the turn ended |
+| `ci-watch` | Did `main` pass CI after your push? Each session start reads `gh run list -R <origin> --branch main` into `~/.claude/ci-log.ndjson` (one line per run: sha, workflow, conclusion, minutes) and says «CI rojo en main: …» when the newest verdict is red. No `gh`, no notice |
 | `ui-check` | Opens your app in a real browser after every implementation — 571 alarms on the calibration project, cut to 9, then promoted to gate rules |
 
 No prompts are quoted without your say-so, nothing leaves your machine, and a report that finds

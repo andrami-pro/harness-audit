@@ -4,6 +4,18 @@ Every change to the harness that an operator can notice, newest first. Each entr
 not how it is built. Minor internal fixes live in the commits; they make the list only when they
 change behavior.
 
+## 2026-12-06 · The CI result comes back to the session (guards 1.5.0)
+
+Nothing in the harness read CI after a push: a red `main` went unnoticed until someone opened GitHub.
+
+- **`ci-watch`** (SessionStart) reads `gh run list` for `main` of the repo your `origin` remote names (always with
+  `-R`, so a fork never answers for its upstream) and says one line when the newest verdict is red:
+  «CI rojo en main: <workflow> en <sha>, desde <fecha>». Green, no `gh`, or `gh` failing: nothing.
+- **`~/.claude/ci-log.ndjson`** gets one line per run, `{ts, repo, branch, sha, workflow, conclusion, minutes}`,
+  never twice. The panel reads it.
+- **After a `git push`** (PostToolUse) the sha is noted in `~/.claude/ci-pending.ndjson` for the next session; that
+  hook makes no network call.
+
 ## 2026-12-01 · A ticket can ask for its own reviewer, and every seat takes an effort (loops 1.12.0)
 
 Kandelio went into economy mode mid-sprint (reviewer on sonnet, implementer at medium effort) while six of its

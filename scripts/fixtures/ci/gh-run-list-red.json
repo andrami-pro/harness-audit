@@ -1,0 +1,7 @@
+[
+  {"conclusion":"","createdAt":"2026-12-05T11:00:00Z","headSha":"cccccccccccccccccccccccccccccccccccccccc","status":"in_progress","updatedAt":"2026-12-05T11:01:00Z","workflowName":"CI"},
+  {"conclusion":"failure","createdAt":"2026-12-05T10:00:00Z","headSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","status":"completed","updatedAt":"2026-12-05T10:04:30Z","workflowName":"CI"},
+  {"conclusion":"cancelled","createdAt":"2026-12-04T12:00:00Z","headSha":"dddddddddddddddddddddddddddddddddddddddd","status":"completed","updatedAt":"2026-12-04T12:00:40Z","workflowName":"CI"},
+  {"conclusion":"failure","createdAt":"2026-12-04T09:00:00Z","headSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","updatedAt":"2026-12-04T09:03:00Z","workflowName":"CI"},
+  {"conclusion":"success","createdAt":"2026-12-03T08:00:00Z","headSha":"9999999999999999999999999999999999999999","status":"completed","updatedAt":"2026-12-03T08:02:00Z","workflowName":"CI"}
+]
