@@ -4,6 +4,20 @@ Every change to the harness that an operator can notice, newest first. Each entr
 not how it is built. Minor internal fixes live in the commits; they make the list only when they
 change behavior.
 
+## 2026-12-16 · The panel becomes a dashboard, in three languages (guards 1.9.0)
+
+The panel was a list of numbers. It is now a dashboard in the colours of andrami.pro, light or dark with the system.
+
+- **Four figures with their 8-week trend**: tickets delivered, failures the gate caught, approved missions green in CI,
+  cost per verified ticket. Under them, missions per week, why tickets get blocked, how parallel the waves are, which
+  skills you use, the weekly quota and how you work.
+- **What to change this week**: cards with the rule or command to paste. The coach's notes come first; then what can
+  be counted with no model: a prompt you typed at least three times in two sessions (`--with-prompts` quotes it), and
+  a skill followed by a correction after at least 8% of its uses. Turns written by a client (compaction summaries,
+  injected instruction blocks, `claude -p` jobs) are not prompts you typed and are not counted.
+- **French**: `--lang fr`, and `"lang": "fr"` in `~/.claude/harness-weekly.json`.
+- **The README pictures are this page**, drawn from example data by `node scripts/readme-figures.js`.
+
 ## 2026-12-09 · catch-up puts CI on the VPS runner with the same gate (baseline 2026.12.09, guards 1.8.0)
 
 The baseline moves to 2026.12.09, so every project is told it is behind at its next session start.

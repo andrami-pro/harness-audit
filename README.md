@@ -1,58 +1,66 @@
-# harness-audit
+<h1 align="center">harness-audit</h1>
 
-**The harness around your coding agents — so they can say no to themselves.** Three plugins for Pi
-and Claude Code that give your agents a line-up of specialized roles, loops with real stop
-conditions, ticket work in parallel waves, and reports on how you actually work. *The model is the
-horse; the harness is the saddle.*
+<p align="center"><b>The harness around your coding agents: a reviewer that did not write the code, a gate that decides by exit code, and a weekly panel that shows whether any of it helps.</b></p>
 
-## The problem, in terms of someone who uses AI every day
+<p align="center">
+  <img src="https://img.shields.io/badge/Claude%20Code-3%20plugins-047857" alt="Claude Code, three plugins">
+  <img src="https://img.shields.io/badge/Pi-loops%20%2B%20waves-047857" alt="Pi: loops and waves">
+  <img src="https://img.shields.io/badge/panel-local%20%C2%B7%20zero%20tokens-14201a" alt="Panel: local, zero tokens">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+</p>
 
-You ask your agent for a feature. It builds it. You look — wrong. It apologizes, rebuilds. Wrong
-again, and now something that used to work is broken. It fixes that and breaks a third thing. You
-lost the afternoon, and tomorrow's session remembers none of it.
+<p align="center"><b>English</b> · <a href="README.fr.md">Français</a> · <a href="README.es.md">Español</a> · <a href="#install">Install</a> · <a href="docs/loops.md">Loops</a> · <a href="WHITEPAPER.md">Whitepaper</a></p>
 
-None of this is the model's fault. It is a **feedback problem**:
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/panel.en.dark.png">
+    <img src="docs/img/panel.en.light.png" alt="The weekly harness panel: tickets delivered, failures the gate caught, missions green in CI, cost per verified ticket, missions per week, why tickets get blocked, and three things to change this week" width="900">
+  </picture>
+</p>
+<p align="center"><sub>The panel, drawn from example data. Yours is built from the transcripts already on your machine, and never leaves it.</sub></p>
 
-| What your agent gets today | What it needs |
+## The problem
+
+You ask your agent for a feature. It builds it, wrong. It apologizes and rebuilds, and now something that worked is broken. Tomorrow's session remembers none of it. That is a feedback problem, not a model problem:
+
+| What your agent gets today | What this harness gives it |
 |---|---|
-| It reviews its own work | A reviewer that **did not write the code** and never sees the implementer's reasoning |
-| "Good enough" is a feeling | A rubric where every criterion is a command: `tsc --noEmit`, `pytest`, exit 0 or you're not done |
-| Nothing says "stop" | Stop conditions: max iterations, then escalate to a human |
-| Every task is a fresh start | Memory that outlives the session, distilled into rules read *before* acting |
-| One model does everything | A **line-up**: a cheap scout reads the repo, a workhorse implements, a frontier reviewer rejects |
-| One feature at a time, babysat | Tickets with `Blocked by:` lines, worked as a **graph in parallel waves** |
-| No idea if any of it helps | Reports with **suggestions**: what you keep doing by hand, what never got used, what the gate caught |
+| It reviews its own work | A reviewer from **another model family**, who sees the diff and the rubric, never the implementer's reasoning |
+| "Good enough" is a feeling | A rubric where every row is a command: exit 0, or not done |
+| Nothing says "stop" | Five rounds at most, then the human decides |
+| One feature at a time, babysat | A folder of tickets, worked **in waves**, each ticket in its own git worktree |
+| No idea whether it helps | A **weekly panel**: what the gate caught, what each ticket cost, what to change in how you work |
 
-That is what this repo installs. The model is interchangeable — this harness is the part worth keeping.
+## How one ticket goes through the loop
 
-## What you get
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/loop.en.dark.png">
+    <img src="docs/img/loop.en.light.png" alt="develop-phase: scout, analyst, implementer, two reviewers from another model family, preflight, commit; a rejection or a red gate sends the ticket back to the implementer, five rounds at most" width="900">
+  </picture>
+</p>
 
-```
-┌─ THE LINE-UP ──  a specialized agent per role, one model per seat,
-│                  reviewer from a different model family than the implementer
-│                  (scout → analyst → test-first implementer → code + spec reviewer → preflight)
-├─ THE LOOPS ────  six convergence loops, each with a rubric, an independent
-│                  verifier, and a stop condition — including one that improves
-│                  your skills with a blind A/B eval, and one that improves
-│                  the way YOU drive the agent
-├─ THE WAVES ────  develop-spec: a folder of tickets is a dependency graph.
-│                  Plan once, then up to two tickets in flight, each through the
-│                  full loop in its own git worktree; a merge starts its dependents
-├─ THE REPORTS ──  growth-edge cards from your own transcripts ("this prompt keeps
-│                  recurring → make it a skill"), a weekly panel, a coach note,
-│                  gate statistics — local files, zero tokens, nothing leaves your machine
-├─ THE EVALS ────  a verifier-vs-self-critique A/B benchmark (scaffold published,
-│                  honest about what's measured and what isn't), a Jev router eval,
-│                  skill-loop A/B rounds
-└─ THE GUARDS ───  five write-time guards + a project gate that sends the agent
-                   back on a failing tree, quota watch with economy mode
-```
+A run that the reviewers approve but whose preflight skipped a check ends **NO VERIFICADA** and commits nothing, and `unverified-guard` refuses a hand commit of that work. Every loop, its stop condition and the run that backs it: [docs/loops.md](docs/loops.md).
+
+## The weekly panel
+
+`harness-panel` reads the Claude Code transcripts, the gate log and the CI log on your machine, and writes one page. It counts, costs zero tokens and makes no network request. Once a week `weekly-review` rebuilds it and invites you to open it.
+
+- **Is the harness helping?** Tickets delivered and blocked, failures the gate caught before the turn ended, missions whose commit passed CI, cost per verified ticket, each with its 8-week trend.
+- **Where does it get stuck?** Why tickets get blocked (harness plumbing or real review), how parallel your waves are, your weekly quota against the week.
+- **What should you change?** Cards with the rule or command to paste: a prompt you keep typing, a skill you keep correcting, a habit that costs you turns. With `"coach": true`, one agent a week writes them from your sessions.
+
+`harness-panel --lang en|es|fr --open`. Details in [plugins/harness-guards/README.md](plugins/harness-guards/README.md).
+
+## Which plugin do I need?
+
+| Plugin | Job |
+|---|---|
+| `harness-audit` | Audit a repo against four pillars, write an **executable rubric** (every row a command) and a stack-tailored plan; the model line-up tools |
+| `harness-loops` | The six loops, the critic and scorer agents, `develop-phase` for one feature, `develop-spec` for a folder of tickets, the Pi mission router |
+| `harness-guards` | Guards on every session, the project gate, CI watch, telemetry, `harness-panel`, `/session-review` |
 
 ## The six loops
-
-Every loop is the same shape — goal, fixed rubric, a verifier that did not write the artifact,
-memory that survives in a file — pointed at a different subject. Each row below is backed by at
-least one real recorded run.
 
 | Your situation | Loop | Command | Stops when |
 |---|---|---|---|
@@ -63,32 +71,9 @@ least one real recorded run.
 | "Improve the *process* that builds the product" | 5 · Workflow improvement | `/iterate <task>` | score ≥ 90 ∧ optimizer out of ideas (max 5) |
 | "Improve how *I* drive the agent" | 6 · Operator | `/session-review` | single pass; re-run weekly |
 
-Loop 6 proposes and never applies. Details and recorded runs: [docs/loops.md](docs/loops.md). Ticket waves
-(`develop-spec`), the reports, the evals and where it runs today: [docs/overview.md](docs/overview.md).
-
-## Which plugin do I need?
-
-| Plugin | Job |
-|---|---|
-| `harness-audit` | Audit against four pillars, **executable rubric** (every row a command), stack-tailored plan, the model line-up tools |
-| `harness-loops` | The six loops, the critic/scorer agents, the global `develop-phase` loop, `develop-spec` waves, Jev, the Pi mission router |
-| `harness-guards` | Write-time guards, the project gate, telemetry, `/dashboard-harness`, `harness-panel`, `/session-review` |
+Each row is backed by at least one recorded run. Waves, reports, evals and where it runs today: [docs/overview.md](docs/overview.md).
 
 ## Install
-
-### Pi — the cockpit (all loops, waves, and mission routing)
-
-```bash
-pi install npm:pi-subagents
-./install.sh --target pi           # loop prompts and critics into this project's .pi/
-./install.sh --target pi --lineup  # same, plus each agent's model pinned from your line-up
-cp plugins/harness-loops/pi/jev-router.ts ~/.pi/agent/extensions/
-```
-
-Type the task normally — the confirmed mission router proposes which path fits (chat, loop,
-ticket-wave plan, design seat) and which line-up model it would use. **Nothing switches silently:**
-you approve or decline every route, and one-shot model changes restore themselves. The daily
-advisor keeps the candidates fresh; its suggestions apply only through `/line-up advise`.
 
 ### Claude Code plugins
 
@@ -123,28 +108,35 @@ Nine more hooks (six with `harness-guards`, three with `harness-loops`). Only `p
 | `jev-nudge` | `SessionStart` | While no key is present, says once a day that Jev is off and names `bin/jev-setup`. Silent with a key |
 | `sync-workflows` | `SessionStart` | Keeps a copy of the global `develop-phase` loop in `~/.claude/harness/`, and in `.claude/harness/` (git-ignored) of each project that has a wrapper. Writes nothing else; says one line when a project's develop-phase is a fork or an older wrapper |
 
+### Pi: all loops, waves and mission routing
+
+```bash
+pi install npm:pi-subagents
+./install.sh --target pi           # loop prompts and critics into this project's .pi/
+./install.sh --target pi --lineup  # same, plus each agent's model pinned from your line-up
+cp plugins/harness-loops/pi/jev-router.ts ~/.pi/agent/extensions/
+```
+
+The mission router proposes a path and a model for each task; nothing switches until you approve.
+
 ### Other agents (skills only)
 
 ```bash
-./install.sh --target claude-skill | cursor | kilo | antigravity | opencode
+./install.sh --target claude | claude-user | cursor | kilo | antigravity
+./install.sh --target opencode | kilo-loops   # the loops, ported
 ```
 
-Loops also port to OpenCode and Kilo Code, with the honest losses listed in
-[docs/compatibility.md](docs/compatibility.md). The guards and dashboard are Claude Code only.
+What each port loses is listed in [docs/compatibility.md](docs/compatibility.md). Guards and panel are Claude Code only.
+
+## What is measured, and what is not
+
+- **Reviewer A/B:** sonnet and fable as reviewers caught 24 of 24 bugs on 15 labelled diffs, with no false alarm. The diffs are short; a difference may only show on large changes.
+- **Verifier against self-critique:** the scaffold is published ([benchmarks/](benchmarks/README.md)); the often-cited 62% → 89% stays directional until a run at K ≥ 30 exists.
+- **The panel** says what the harness did and how you worked. It does not compare against a session without the harness.
 
 ## Read more
 
-- [docs/overview.md](docs/overview.md) — waves, reports, evals, where it runs today, repo layout
-- [docs/whats-new.md](docs/whats-new.md) — every recent change, operator-facing, newest first
-- [docs/loops.md](docs/loops.md) — every loop in detail, the runs that back them
-- [docs/lineup-advisor.md](docs/lineup-advisor.md) — how the daily model report is computed
-- [WHITEPAPER.md](WHITEPAPER.md) — the full rationale: why reviewers must be independent, why
-  rubrics beat reports, the failure conditions we're honest about
-- [plugins/harness-audit/README.md](plugins/harness-audit/README.md) · [plugins/harness-loops/README.md](plugins/harness-loops/README.md) · [plugins/harness-guards/README.md](plugins/harness-guards/README.md)
-- Articles: [ES](https://andrami.pro/blog/auditoria-de-arnes-ia) · [FR](https://andrami.pro/fr/blog/audit-harnais-ia)
+[docs/whats-new.md](docs/whats-new.md) · [docs/loops.md](docs/loops.md) · [docs/overview.md](docs/overview.md) · [docs/lineup-advisor.md](docs/lineup-advisor.md) · [WHITEPAPER.md](WHITEPAPER.md) · articles in [Spanish](https://andrami.pro/blog/auditoria-de-arnes-ia) and [French](https://andrami.pro/fr/blog/audit-harnais-ia)
 
-## Contributing
-
-Issues and PRs welcome — new stack recipes, sharper rubric checks, more anti-patterns, and above
-all an independent reproduction of the verifier benchmark.
-By **Andrés Ramírez · andrami** — https://andrami.pro · [MIT License](LICENSE).
+Issues and PRs welcome, above all an independent run of the verifier benchmark. The README pictures are rebuilt with `node scripts/readme-figures.js`.
+By **Andrés Ramírez · andrami**, https://andrami.pro · [MIT License](LICENSE).
