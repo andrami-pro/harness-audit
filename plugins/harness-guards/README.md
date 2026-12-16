@@ -96,14 +96,14 @@ counts and never quotes a prompt.
 
 ```bash
 harness-panel --open                 # last 60 days; the page lands in ~/.cache/harness-audit/panel/
-harness-panel --lang es --web-fonts  # Spanish labels; load the page's fonts from Google Fonts
+harness-panel --lang es --web-fonts  # es or fr labels; load the page's fonts from Google Fonts
 harness-panel --quota-file <json>    # add the weekly quota card from a statusline snapshot
 ```
 
 It shows what the gate caught, how many waves tickets landed and why the rest were blocked, how parallel your
-plans are, how you prompt (bare "go on" turns, corrections, model switches), which skills you use, which harness
-commands you never ran, and one proposal for the week. No tokens, no model, and no network unless you pass
-`--web-fonts`. It does not compare against a session without the harness.
+plans are, how you prompt, which skills you use, one proposal for the week, and cards with the rule to paste (a prompt
+you keep typing, a skill you keep correcting; `--with-prompts` quotes the prompt). No tokens, no model, no network
+unless you pass `--web-fonts`. It does not compare against a session without the harness.
 
 ### The weekly invitation and the coach notes
 

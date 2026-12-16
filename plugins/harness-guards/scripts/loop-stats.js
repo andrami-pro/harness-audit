@@ -3066,6 +3066,6 @@ if (require.main === module) main();
 
 module.exports = {
   PRICE_PER_MTOK, priceFor, costOf, usageOf, baseModel, WORKTREE_MARK, missionsOf,
-  slugCandidates, promptText, parseArgs, aggregate, aggregateAll, briefOf, BRIEF_KEYS,
+  slugCandidates, promptText, signature, looksAgentAuthored, parseArgs, aggregate, aggregateAll, briefOf, BRIEF_KEYS,
   evaluateCards, parseReviewCards, RULES, renderAnsi, renderHtml, inventorySkills,
 };
