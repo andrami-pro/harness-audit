@@ -352,7 +352,8 @@ fresh=true when step 2 created the worktree on a new branch; false when the dire
     () => {}
   )
   if (res?.handoff?.status !== 'complete' || !res.commit?.committed) {
-    const why = String(res?.handoff?.blocker || res?.nextStep || res?.handoff?.summary || 'develop-phase returned nothing')
+    // Approved but not verified opens with the summary ("NO VERIFICADA — …"), never with a nextStep that reads as approved.
+    const why = String((res?.verification === 'not-verified' && res.handoff?.summary) || res?.handoff?.blocker || res?.nextStep || res?.handoff?.summary || 'develop-phase returned nothing')
     await mark(t, `${why.slice(0, 300)} — worktree kept at ${workdir}`)
     return { id: t.id, status: 'blocked', reason: why, workdir, run: res }
   }

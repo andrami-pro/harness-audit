@@ -1,0 +1,1 @@
+{"hook_event_name":"PostToolUse","session_id":"0f2c9b41-demo","tool_name":"Bash","tool_input":{"command":"git push origin main","description":"Push main"},"tool_response":{"stdout":"","stderr":"","interrupted":false}}

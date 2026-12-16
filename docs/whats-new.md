@@ -4,6 +4,97 @@ Every change to the harness that an operator can notice, newest first. Each entr
 not how it is built. Minor internal fixes live in the commits; they make the list only when they
 change behavior.
 
+## 2026-12-16 · The panel becomes a dashboard, in three languages (guards 1.9.0)
+
+The panel was a list of numbers. It is now a dashboard in the colours of andrami.pro, light or dark with the system.
+
+- **Four figures with their 8-week trend**: tickets delivered, failures the gate caught, approved missions green in CI,
+  cost per verified ticket. Under them, missions per week, why tickets get blocked, how parallel the waves are, which
+  skills you use, the weekly quota and how you work.
+- **What to change this week**: cards with the rule or command to paste. The coach's notes come first; then what can
+  be counted with no model: a prompt you typed at least three times in two sessions (`--with-prompts` quotes it), and
+  a skill followed by a correction after at least 8% of its uses. Turns written by a client (compaction summaries,
+  injected instruction blocks, `claude -p` jobs) are not prompts you typed and are not counted.
+- **French**: `--lang fr`, and `"lang": "fr"` in `~/.claude/harness-weekly.json`.
+- **The README pictures are this page**, drawn from example data by `node scripts/readme-figures.js`.
+
+## 2026-12-09 · catch-up puts CI on the VPS runner with the same gate (baseline 2026.12.09, guards 1.8.0)
+
+The baseline moves to 2026.12.09, so every project is told it is behind at its next session start.
+`/harness-guards:catch-up` now applies what odysseus went through in December:
+
+- **One workflow, at least the same gate.** CI runs the Stop hook's gate, plus the full suite if the gate skips it for
+  speed, only on push to `main` and on pull requests.
+- **On the VPS runner.** With a runner it uses `runs-on: [self-hosted, vps]` and no `sudo`. Without one, it still
+  proposes it (never `ubuntu-latest`) and tells the operator the root command that installs it, never running it.
+- **Inherited workflows** from an upstream are listed and proposed as manual or removed, so a push launches at most
+  3 workflows.
+- **A gate that fails, never warns**, when a tool is missing, and a worktree setup for missions.
+
+## 2026-12-09 · No commit or push after a mission that was not verified (guards 1.7.0)
+
+Since loops 1.12.1 a run whose reviews approved but whose preflight skipped or failed a check says `NO VERIFICADA`
+and commits nothing. The main conversation could still commit and push that work by hand, and in elsa-agents it did,
+4 times out of 4.
+
+- **`unverified-guard`** (PreToolUse, Bash) denies `git commit` while the last develop-phase or develop-spec run for
+  this checkout ended not verified and is newer than `HEAD`, and `git push` while an unpushed commit is newer than that
+  run. The message names the skipped check.
+- **Which run counts:** a develop-phase run from a session in this checkout, or a develop-spec ticket worked in it
+  (also when a project wrapper recorded the waves as develop-phase). A run in another worktree of the same repo does
+  not block this one. A later verified run, or a landed ticket, lifts the block; a rejected run changes nothing.
+  A retry still in progress (started in the last 12 hours) commits its own work. The
+  folder judged is the command's own: `cd <dir> && git commit` and `git -C "<dir>"` count as `<dir>`.
+- **On purpose:** `HARNESS_ALLOW_UNVERIFIED=1` in front of the command (or in the environment). It reads only local
+  files: no network, no tokens. Pi has no hook layer; its runner already exits 1 on a not-verified run.
+
+## 2026-12-09 · The CI result comes back to the session (guards 1.6.0)
+
+Nothing in the harness read CI after a push: a red `main` went unnoticed until someone opened GitHub.
+
+- **`ci-watch`** (SessionStart) reads `gh run list` for `main` of the repo your `origin` remote names (always with
+  `-R`, so a fork never answers for its upstream) and says one line when the latest verdict of any workflow is red:
+  «CI rojo en main: <workflow> en <sha>, desde <fecha>». A green workflow on the same push does not hide a red one.
+  Green, no `gh`, or `gh` failing: nothing.
+- **`~/.claude/ci-log.ndjson`** gets one line per run, `{ts, repo, branch, sha, workflow, conclusion, minutes}`,
+  never twice (a rerun that turns a run green adds its own line). The panel reads it, so its CI figures stop saying "no data".
+- **After a `git push`** (PostToolUse) the sha is noted in `~/.claude/ci-pending.ndjson` for the next session; that
+  hook makes no network call.
+
+## 2026-12-09 · Approved but not verified says NO VERIFICADA, never "approved" (loops 1.12.1)
+
+A develop-phase run whose reviews approved but whose preflight skipped a check already made no commit and ended
+`continue`, yet its summary read "Code and spec reviews approved … preflight NOT VERIFIED (2 skipped)". The main
+conversation read "approved" and committed and pushed it anyway, 4 times out of 4 in elsa-agents.
+
+- **`verification` in the result.** `verified` on a clean pass, `not-verified` when the reviews approved but the
+  preflight skipped or failed or ui-check did not pass, `null` when the reviews did not approve. The evidence carries
+  the same line. `approved` and `handoff.status` (`continue`) keep their meaning.
+- **The summary opens with `NO VERIFICADA —`** and names the skipped checks (or the failed check, or the ui-check
+  state). The word "approved" is not in it.
+- **Waves.** A not-verified ticket was already blocked and never merged; its reason and its blocked line now open with
+  the same `NO VERIFICADA —` summary. Same on Pi (`develop-phase-pi.js`, `develop-spec-pi.js`).
+
+## 2026-12-08 · The panel shows what each ticket cost and whether its commit passed CI (guards 1.5.0)
+
+The check-up of 2026-12-06 found the panel blind to missions. They run in worktrees, which Claude Code files under
+another folder, so the panel said "no workflow runs". It also had no price for Opus 5.5, Fable 5.2 or Sonnet 5.5 and
+showed `n/a`. The A/B between the full harness and plain Opus needs one number above all: what a delivered ticket
+costs.
+
+- **Prices for the current models.** `loop-stats` prices Opus 5.5, Fable 5.2, Fable 5.1, Sonnet 5.5 and Haiku 5.5,
+  each with its own cache-read rate. The 5.x models read cache at 0.025x to 0.05x of input, not 0.1x.
+- **Worktrees count.** `loop-stats --project` and `--all` read `<project>--claude-worktrees-*` as part of the project.
+- **Three new blocks on the panel.** *Missions*: tickets a loop worked, approved, approved with every check run, and
+  green in CI. *Cost per ticket*: spend per approved, verified and CI-green ticket, the share that went into second
+  and later rounds, and the split by project. *CI by repository*: days with main red and minutes, from
+  `~/.claude/ci-log.ndjson`. `--ci-billing` adds this month's Actions minutes from `gh`.
+- **The headline figure** is the share of approved missions whose commit passed CI. It shows "no data" until ci-watch
+  (ticket 03) starts writing the CI log. It never guesses.
+
+A waves run lists every ticket in its folder, including those finished in earlier runs. A ticket counts only in the
+run where a seat worked on it, so it is never counted twice.
+
 ## 2026-12-01 · A ticket can ask for its own reviewer, and every seat takes an effort (loops 1.12.0)
 
 Kandelio went into economy mode mid-sprint (reviewer on sonnet, implementer at medium effort) while six of its

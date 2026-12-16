@@ -759,14 +759,23 @@ Una línea por criterio, como [PASS|FAIL] criterio — evidencia que cita la spe
   const LABEL = 'Reportado por implementer/reviewer — no certificado de forma independiente: ';
   const status = approved && pf.passed && ui.ok ? 'complete' : approved ? 'continue' : 'blocked';
   bus(`Fin: ${status}`);
+  // Approved by the reviews is not verified: the state lives in its own field (the handoff contract is closed) and the
+  // summary opens with it, without the word the main conversation used to read as a go-ahead.
+  const verification = !approved ? null : pf.passed && ui.ok ? 'verified' : 'not-verified';
+  const unverified = [
+    ...(pf.exitCode === 0 && pf.skipped.length ? [`preflight saltó ${pf.skipped.join(' · ')}`] : !pf.passed ? [`preflight ${pf.state}`] : []),
+    ...(ui.ok ? [] : [`ui-check ${ui.state}`]),
+  ];
   return finish(result({
-    iterations: iteration, approved, preflightPassed: pf.passed, commit, axes, ...(a.uiCheck ? { uiCheck: ui.state } : {}),
+    iterations: iteration, approved, verification, preflightPassed: pf.passed, commit, axes, ...(a.uiCheck ? { uiCheck: ui.state } : {}),
     handoff: {
       status,
-      summary: approved
+      summary: verification === 'not-verified'
+        ? `NO VERIFICADA — ${unverified.join('; ')}. ${a.spec ? 'Las reviews de código y spec pasaron' : 'La review de código pasó'} tras ${iteration} iteración(es); no se hizo commit`
+        : approved
         ? `${a.spec ? 'Code y spec reviewer aprobaron' : 'Reviewer aprobó'} tras ${iteration} iteración(es); ${ui.state ? `ui-check ${ui.state}; ` : ''}preflight ${pf.state}${commit && commit.committed ? `; commit ${commit.hash}` : ''}`
         : uiBlocked ? `ui-check sigue bloqueando tras ${a.maxIter} iteración(es)` : `Reviewer sigue rechazando tras ${a.maxIter} iteración(es)`,
-      evidence: [...verdictLines, ...specLines, ...(ui.state ? [`ui-check: ${ui.state}${ui.accepted ? ' (aceptado por --allow-skipped)' : ''}`] : []), `preflight: ${pf.state}`, ...pf.skipped.map((l) => `preflight skip: ${l}`),
+      evidence: [...(verification ? [`verification: ${verification}`] : []), ...verdictLines, ...specLines, ...(ui.state ? [`ui-check: ${ui.state}${ui.accepted ? ' (aceptado por --allow-skipped)' : ''}`] : []), `preflight: ${pf.state}`, ...pf.skipped.map((l) => `preflight skip: ${l}`),
         ...pf.allowedSkips.map((l) => `preflight skip (declarada): ${l}`)],
       ...(approved ? {} : { blocker: uiBlocked ? `ui-check BLOCK — ${lastUi.report.split('\n').filter((l) => l.startsWith('BLOCK')).join(' · ')}`
         : openFails.join(' · ') || 'reviewer devolvió RECHAZADO sin línea [FAIL]' }),

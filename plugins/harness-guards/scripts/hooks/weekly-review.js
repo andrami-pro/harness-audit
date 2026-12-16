@@ -4,7 +4,8 @@
 // the first one shipped in 2.7 and was never run in two months.
 //
 // Config, all optional: ~/.claude/harness-weekly.json
-//   { "enabled": true, "everyDays": 7, "lang": "en"|"es", "webFonts": false, "quotaFile": "<json>", "coach": false }
+//   { "enabled": true, "everyDays": 7, "lang": "en"|"es"|"fr", "webFonts": false, "quotaFile": "<json>", "coach": false, "prompts": false }
+// "prompts": true writes the prompts you typed again and again on their postcards (harness-panel --with-prompts).
 // "coach": true is the only part that costs tokens, and it is off unless the operator turns it on: the hook
 // then asks the session to run ONE background agent that reads the week's evidence and rewrites the coach
 // notes the panel shows. The hook itself never calls a model and sends nothing anywhere.
@@ -36,10 +37,11 @@ function main(raw) {
   const last = Date.parse(cfg.lastRun || '');
   if (Number.isFinite(last) && Date.now() - last < every * 86400000) return;
 
-  const es = cfg.lang === 'es';
+  const es = cfg.lang === 'es', fr = cfg.lang === 'fr';
+  const lang = es || fr ? ['--lang', cfg.lang] : [];
   const panel = path.join(__dirname, '..', 'harness-panel.js');
   const out = path.join(process.env.XDG_CACHE_HOME || path.join(home, '.cache'), 'harness-audit', 'panel', 'index.html');
-  const args = [panel, '--out', out, ...(es ? ['--lang', 'es'] : []), ...(cfg.webFonts ? ['--web-fonts'] : []), ...(cfg.quotaFile ? ['--quota-file', String(cfg.quotaFile)] : [])];
+  const args = [panel, '--out', out, ...lang, ...(cfg.prompts === true ? ['--with-prompts'] : []), ...(cfg.webFonts ? ['--web-fonts'] : []), ...(cfg.quotaFile ? ['--quota-file', String(cfg.quotaFile)] : [])];
   const link = `file://${out.split(path.sep).map(encodeURIComponent).join('/')}`;
 
   // The week is marked first: a panel that fails to build must not bring the invitation back every session.
@@ -55,10 +57,11 @@ function main(raw) {
   const cmd = args.map((a, i) => (i === 0 ? `node ${q(a)}` : /^--/.test(a) ? a : q(a))).join(' ');
   const invite = es
     ? `Tu resumen semanal del arnés está listo. Ven a revisar tu panel: ${link}`
+    : fr ? `Votre bilan hebdomadaire du harnais est prêt. Venez voir votre page : ${link}`
     : `Your weekly harness review is ready. Come and look at your panel: ${link}`;
   const context = cfg.coach === true
     ? `The operator's weekly harness review is due, and they turned the coach on (${file}). Do this once, without asking, alongside whatever they request:
-1. Start ONE background agent (model sonnet, high effort) with exactly this task: "Run \`node ${q(panel)} --coach-brief${es ? ' --lang es' : ''}\` and do what it prints."
+1. Start ONE background agent (model sonnet, high effort) with exactly this task: "Run \`node ${q(panel)} --coach-brief${lang.length ? ` ${lang.join(' ')}` : ''}\` and do what it prints."
 2. When that agent finishes, run \`${cmd}\` and tell the operator, in their language and in at most three lines, the two notes that matter most, then this link on its own line: ${link}
 If the agent fails, say so in one line and still give the link.`
     : `The operator's weekly harness panel was just rebuilt. In your first reply, invite them to open it in one line, in their language, with this link on its own line: ${link}`;

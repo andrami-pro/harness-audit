@@ -102,7 +102,7 @@ const SPLIT = {
     skills: [],
     commands: ['catch-up', 'dashboard-harness', 'session-review'],
     agents: [],
-    hooks: ['baseline-check', 'block-no-verify', 'destructive-guard', 'loop-telemetry', 'project-gate', 'quota-watch', 'repeat-tool-guard', 'secret-scan', 'weekly-review'],
+    hooks: ['baseline-check', 'block-no-verify', 'ci-watch', 'destructive-guard', 'loop-telemetry', 'project-gate', 'quota-watch', 'repeat-tool-guard', 'secret-scan', 'unverified-guard', 'weekly-review'],
   },
 };
 // A module two plugins need ships in each of them, byte for byte; the first plugin listed holds the
@@ -175,6 +175,7 @@ function selfContainmentProblems(dir) {
 // folder and HOME set to a scratch dir (the telemetry hook writes under HOME, Jev reads its key there).
 const HOOK_PAYLOADS = {
   PreToolUse: 'pre-tool-use-bash-desc-1.json',
+  PostToolUse: 'post-tool-use-git-push.json',
   UserPromptSubmit: 'user-prompt-submit.json',
   SessionStart: 'session-start.json',
   Stop: 'stop.json',
@@ -242,7 +243,7 @@ check('each plugin is self-contained: copied alone, every path it names resolves
     }
   });
   const totals = Object.entries(union).map(([k, v]) => `${v.length} ${k}`).join(', ');
-  if (totals !== '1 skills, 7 commands, 7 agents, 12 hooks') throw new Error(`the three plugins ship ${totals}; expected 1 skills, 7 commands, 7 agents, 12 hooks (2.9.0's 6 commands and 7 hooks, sync-workflows, weekly-review, quota-watch, and the baseline: catch-up, baseline-check, project-gate)`);
+  if (totals !== '1 skills, 7 commands, 7 agents, 14 hooks') throw new Error(`the three plugins ship ${totals}; expected 1 skills, 7 commands, 7 agents, 14 hooks (2.9.0's 6 commands and 7 hooks, sync-workflows, weekly-review, quota-watch, the baseline: catch-up, baseline-check, project-gate, ci-watch and unverified-guard)`);
   return `${lines.join(' · ')} — union ${totals}`;
 });
 
@@ -499,6 +500,49 @@ check('exactly 7 commands — 5 loops, 1 observer and the baseline catch-up — 
     hasFrontmatterField(rel, 'argument-hint');
   }
   return `${files.length} command(s), all with argument-hint`;
+});
+
+// Ticket verificacion-ci-panel/04: catch-up's CI step carries what odysseus learned in December. CI is one workflow
+// running the same gate as the Stop hook, only on push to main and on PRs, on the VPS runner when the repo has one
+// (installed by the operator as root, never by the agent), inherited workflows proposed as manual, a gate that fails
+// instead of warning, and a worktree setup for missions. The baseline VERSION moves so every project hears of it, and
+// the CHANGELOG says what the version brings.
+//
+// Negative controls (2026-12-09, each applied, observed, reverted — all exit 1):
+//   the runner rule removed from step 4 ......... "catch-up's CI step does not say: runs-on: [self-hosted, vps] when the repo has a runner"
+//   VERSION left at 2026.11.13 .................. "the baseline VERSION is 2026.11.13, older than 2026.12.09: projects would not hear of the CI rules"
+//   "at least" dropped from the gate bullet ..... "catch-up's CI step does not say: one workflow runs at least the same gate as the Stop hook"
+//   VERSION 2026.12.20 with no new entry ........ passes: a later bump keeps the 2026.12.09 rules
+check('catch-up CI step: one workflow with the same gate, VPS runner, inherited workflows manual, no skipped checks; the baseline says so', () => {
+  const text = read(commandPath('catch-up'));
+  const step = (text.split(/^4\. /m)[1] || '').split(/^5\. /m)[0];
+  const rules = [
+    [/at least the same gate as the Stop hook/, 'one workflow runs at least the same gate as the Stop hook'],
+    [/never a separate list that\s+skips what the gate checks/, 'CI may add the full suite but never skips what the gate checks'],
+    [/never `ubuntu-latest`/, 'without a runner it still proposes the VPS runner, never ubuntu-latest'],
+    [/Hand those root commands to the operator; never run them yourself/, 'root commands for system tools go to the operator'],
+    [/push to `main` and on pull requests only/, 'CI runs on push to main and on pull requests only'],
+    [/actions\/runners --jq \.total_count/, 'how to tell whether the repo has its own runner'],
+    [/runs-on: \[self-hosted, vps\]/, 'runs-on: [self-hosted, vps] when the repo has a runner'],
+    [/no `sudo`/, 'no sudo in the workflow'],
+    [/install-runner\.sh <repo>`\); never do it yourself/, 'the operator installs the runner as root; the agent never does'],
+    [/`workflow_dispatch`/, 'inherited workflows proposed as manual (workflow_dispatch) or removed'],
+    [/at most 3 workflows/, 'a push launches at most 3 workflows'],
+    [/fails, never warns/, 'the gate fails, never warns, when a tool is missing'],
+    [/worktreeSetup/, 'missions get a worktree setup that installs the dependencies'],
+    [/`origin` remote/, 'owner/repo comes from the origin remote, not gh\'s default'],
+    [/do not push it/, 'the workflow is proposed, not pushed'],
+  ];
+  for (const [re, what] of rules) if (!re.test(step)) throw new Error(`catch-up's CI step does not say: ${what}`);
+  // The version that brought this is 2026.12.09; a later bump keeps it (YYYY.MM.DD compares as a string).
+  const version = read('plugins/harness-guards/baseline/VERSION').trim();
+  const log = read('plugins/harness-guards/baseline/CHANGELOG.md');
+  const entry = (log.split(/^## 2026\.12\.09$/m)[1] || '').split(/^## /m)[0];
+  if (version < '2026.12.09') throw new Error(`the baseline VERSION is ${version}, older than 2026.12.09: projects would not hear of the CI rules`);
+  if (!/self-hosted, vps/.test(entry) || !/fails, never warns/.test(entry) || !/workflow_dispatch/.test(entry)) {
+    throw new Error('the baseline CHANGELOG has no 2026.12.09 entry that says what it brings for CI (VPS runner, inherited workflows, a gate that fails)');
+  }
+  return `${rules.length} rules in step 4 · baseline ${version} with its CHANGELOG entry`;
 });
 
 // The catalog table is the honesty-gated deliverable of F7 (DoD-3): a loop only gets a row once it has a
@@ -1183,6 +1227,68 @@ check('harness-panel counts from local files, quotes no prompt, and makes no net
   }
 });
 
+// Missions are the A/B's meter: what a ticket cost, per round, and whether its commit passed CI. Asserted on a fixture
+// small enough to price by hand: every seat bills 1M input + 1M cache-read tokens on claude-opus-5-5 = $4.20.
+//
+// Negative controls (2026-12-08, each applied, observed, reverted — all exit 1):
+//   cache reads billed at 0.1x input instead of the model's own `cr` ... "a seat is mispriced"
+//   the carried-over ticket counted (no `mine.length` guard) ......... "the panel miscounts the missions"
+//   worktree directories not read ................................... "the panel miscounts the missions"
+//   a ticket approved with skipped checks counted as verified ........ "the panel miscounts the missions"
+check('missions: a ticket is priced from its seats, counted once, and matched to CI by its commit', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-missions-'));
+  try {
+    const now = new Date().toISOString();
+    const usage = { input_tokens: 1000000, output_tokens: 0, cache_read_input_tokens: 1000000, cache_creation_input_tokens: 0 };
+    const seat = JSON.stringify({ type: 'assistant', timestamp: now, message: { id: 'm', model: 'claude-opus-5-5', role: 'assistant', content: [], usage } }) + '\n';
+    // run: a project dir, a session, a run record, and one transcript per seat label.
+    const run = (projDir, session, wfId, result, labels) => {
+      const s = path.join(projDir, session);
+      fs.mkdirSync(path.join(s, 'workflows'), { recursive: true });
+      fs.mkdirSync(path.join(s, 'subagents', 'workflows', wfId), { recursive: true });
+      fs.writeFileSync(path.join(projDir, `${session}.jsonl`), '');
+      const progress = labels.map((label, i) => ({ type: 'workflow_agent', agentId: `${wfId}a${i}`, label }));
+      fs.writeFileSync(path.join(s, 'workflows', `${wfId}.json`), JSON.stringify({ workflowName: 'develop-phase', timestamp: now, durationMs: 1000, result, workflowProgress: progress }));
+      for (const p of progress) fs.writeFileSync(path.join(s, 'subagents', 'workflows', wfId, `agent-${p.agentId}.jsonl`), seat);
+    };
+    const projects = path.join(tmp, 'projects');
+    const app = path.join(projects, '-home-demo-app');
+    // 1. a develop-phase ticket: approved, checks ran, commit abc123, two rounds (3 seats = $12.60, round 2 = $4.20).
+    run(app, 's1', 'wf_one', { approved: true, preflightPassed: true, iterations: 2, commit: 'abc123' }, ['impl:iter1', 'review:iter1', 'impl:iter2']);
+    // 2. a waves run in a worktree: ticket 01 worked and approved but its checks were skipped; ticket 02 is carried
+    //    over from an earlier run (no seat here) and must not be counted again.
+    run(path.join(projects, '-home-demo-app--claude-worktrees-w1'), 's2', 'wf_two', { tickets: [
+      { id: '01', status: 'done', hash: 'def456', reason: 'Preflight skipped checks outside allowSkipped' },
+      { id: '02', status: 'done', hash: 'aaa111' },
+    ] }, ['01:impl:iter1']);
+    // 3. a run that recorded no verdict: not a ticket.
+    run(app, 's3', 'wf_plan', { plan: { waves: [] } }, ['analyst']);
+    const ciLog = path.join(tmp, 'ci.ndjson');
+    fs.writeFileSync(ciLog, [
+      { ts: now, repo: 'app', branch: 'main', sha: 'abc123ffff', conclusion: 'success', minutes: 3 },
+      { ts: now, repo: 'app', branch: 'main', sha: 'def456ffff', conclusion: 'failure', minutes: 4 },
+    ].map((r) => JSON.stringify(r)).join('\n') + '\n');
+
+    const L = require(path.join(ROOT, 'plugins/harness-guards/scripts/loop-stats.js'));
+    const one = L.missionsOf(path.join(app, 's1'))[0];
+    if (!one || Math.abs(one.costUsd - 12.6) > 1e-9 || Math.abs(one.costByRound[2] - 4.2) > 1e-9) throw new Error(`a seat is mispriced: cache reads on claude-opus-5-5 bill at $0.20/MTok, not 0.1x input (got ${one && one.costUsd})`);
+
+    const env = { PATH: process.env.PATH, HOME: tmp, HARNESS_PROJECTS_DIR: projects, HARNESS_GATE_LOG: path.join(tmp, 'none'), HARNESS_CI_LOG: ciLog };
+    const script = path.join(ROOT, 'plugins/harness-guards/scripts/harness-panel.js');
+    const m = JSON.parse(execFileSync('node', [script, '--json'], { env, encoding: 'utf8' })).missions;
+    const got = [m.tickets, m.approved, m.verified, m.ciChecked, m.ciGreen, m.greenPct, m.spentUsd, m.reworkPct, m.perGreen];
+    const want = [2, 2, 1, 2, 1, 50, 16.8, 25, 16.8];
+    if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`the panel miscounts the missions: a carried-over ticket counted, a worktree not read, or a skipped check counted as verified (got ${JSON.stringify(got)})`);
+    const out = path.join(tmp, 'p.html');
+    execFileSync('node', [script, '--out', out, '--lang', 'es'], { env, encoding: 'utf8' });
+    const html = fs.readFileSync(out, 'utf8');
+    if (!html.includes('Misiones aprobadas cuyo commit pasó el CI') || !html.includes('CI por repositorio') || !html.includes('Coste por ticket')) throw new Error('the page lacks the missions, CI or cost block');
+    return 'seats priced by hand · carried-over ticket counted once · worktree read · skipped checks not verified · CI matched on a short sha';
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 // weekly-review is the invitation the first dashboard never had: it was shipped, and not opened once in two months.
 // It runs on every session start, so what matters is when it stays quiet, that it never calls a model on its own,
 // and that the part that costs tokens is off until the operator turns it on.
@@ -1314,6 +1420,260 @@ check('quota-watch warns only when usage runs ahead of the week, economy mode en
   // An external reviewer runs through a relay seat (the scout tier), never as sonnet itself.
   if (r.external[1][0] === 'sonnet') throw new Error(`economy replaced an external reviewer the operator configured (got ${JSON.stringify(r.external)})`);
   return 'silent without a snapshot · threshold · stale snapshot ignored · once a day · proposes, never switches · ends at the reset · loop: reviewers → sonnet, implementer medium, D25a kept, external reviewer kept';
+});
+
+// ci-watch brings GitHub's verdict on main back into the session. It runs on every session start with the network
+// involved, so it must never block and never speak without cause: gh absent or failing is silence, a fork's gh is
+// pointed at origin with -R (without it, gh answers for the upstream), and the push hook never calls gh at all. The
+// log is a contract with the panel (ticket 05): exact keys, one record per repo+sha+workflow+conclusion.
+//
+// Negative controls (first two 2026-12-06, the rest 2026-12-09; each applied, observed, reverted — all exit 1):
+//   gh's error written to stderr ........ "gh is not installed: the hook must exit 0 and say nothing (… stderr "ci-watch: spawnSync … ENOENT")"
+//   the success test dropped ............ "main is green: the hook must exit 0 and say nothing (… "CI rojo en main: CI en eeeeeee, …")"
+//   dedup key without conclusion ........ "a rerun that turned a logged failure green was not logged as its own row (rows for that sha: failure)"
+//   verdict = newest run of any workflow  "a green workflow on the same push hid a red CI, or «desde» mixed workflows (got undefined)"
+//   `-C <dir>` ignored on push .......... "git -C <dir> push did not note <dir>'s repo and HEAD (got null)"
+check('ci-watch says when main is red, stays silent when green or when gh is absent, logs each run once, and notes the sha after a push', () => {
+  const script = path.join(ROOT, 'plugins/harness-guards/scripts/hooks/ci-watch.js');
+  const { parseOrigin } = require(script);
+  const origins = {
+    'git@github.com:o/r.git': 'o/r', 'git@github.com:o/r': 'o/r', 'https://github.com/o/r.git': 'o/r',
+    'https://github.com/o/r': 'o/r', 'ssh://git@github.com/o/r.git': 'o/r',
+    'git@gitlab.com:o/r.git': null, 'https://example.com/o/r.git': null, '/srv/repos/r': null, '': null,
+  };
+  for (const [url, want] of Object.entries(origins)) {
+    if (parseOrigin(url) !== want) throw new Error(`parseOrigin(${JSON.stringify(url)}) gave ${JSON.stringify(parseOrigin(url))}, expected ${JSON.stringify(want)}`);
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-ci-'));
+  try {
+    const repo = path.join(tmp, 'repo');
+    const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', stdio: 'pipe' }).trim();
+    fs.mkdirSync(repo);
+    git('init', '-q');
+    git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x');
+    git('remote', 'add', 'origin', 'git@github.com:o/r.git');
+    const logFile = path.join(tmp, 'ci-log.ndjson'), pendingFile = path.join(tmp, 'ci-pending.ndjson');
+    const ghArgs = path.join(tmp, 'gh-args'), ghOut = path.join(tmp, 'gh-out.json'), gh = path.join(tmp, 'gh');
+    fs.writeFileSync(gh, '#!/bin/sh\necho "$@" >> "$GH_ARGS"\n[ -n "$GH_FAIL" ] && { echo boom >&2; exit 1; }\ncat "$GH_OUT"\n', { mode: 0o755 });
+    const env = { PATH: process.env.PATH, HOME: tmp, HARNESS_CI_LOG: logFile, HARNESS_CI_PENDING: pendingFile, HARNESS_GH: gh, GH_ARGS: ghArgs, GH_OUT: ghOut };
+    const run = (payload, extra = {}) => {
+      const r = require('node:child_process').spawnSync('node', [script], { input: JSON.stringify(payload), env: { ...env, ...extra }, encoding: 'utf8' });
+      return { code: r.status, out: r.stdout, err: r.stderr };
+    };
+    const start = (cwd = repo) => ({ hook_event_name: 'SessionStart', source: 'startup', cwd });
+    const fixture = (name) => fs.copyFileSync(path.join(ROOT, 'scripts/fixtures/ci', `gh-run-list-${name}.json`), ghOut);
+
+    fixture('red');
+    const red = run(start());
+    if (red.code !== 0 || red.err) throw new Error(`a red main must not block the session (exit ${red.code}, stderr ${red.err.trim()})`);
+    const msg = JSON.parse(red.out || '{}').systemMessage;
+    if (msg !== 'CI rojo en main: CI en bbbbbbb, desde 2026-12-04') throw new Error(`the red notice is not the one line «CI rojo en main: <workflow> en <sha7>, desde <first red day>» (got ${JSON.stringify(msg)})`);
+    if (!fs.readFileSync(ghArgs, 'utf8').includes('run list -R o/r --branch main')) throw new Error(`gh was not pointed at origin with -R (called with ${fs.readFileSync(ghArgs, 'utf8').trim()})`);
+    const records = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+    const KEYS = 'ts,repo,branch,sha,workflow,conclusion,minutes';
+    const logged = records();
+    const bad = logged.find((r) => Object.keys(r).join() !== KEYS);
+    if (bad) throw new Error(`a CI log record does not have exactly the keys {${KEYS}} the panel reads (got ${JSON.stringify(bad)})`);
+    if (logged.length !== 4 || logged.some((r) => r.repo !== 'o/r' || r.branch !== 'main')) throw new Error(`the red fixture holds four completed runs on o/r main and one still running; the log has ${JSON.stringify(logged)}`);
+    const b = logged.find((r) => r.sha === 'b'.repeat(40));
+    if (!b || b.conclusion !== 'failure' || b.workflow !== 'CI' || b.minutes !== 4.5 || b.ts !== '2026-12-05T10:00:00Z') throw new Error(`the record of the failing run is wrong (got ${JSON.stringify(b)}; expected minutes 4.5 and ts = the run's start)`);
+    run(start());
+    if (records().length !== 4) throw new Error(`a second session start logged the same runs again (${records().length} records, expected 4)`);
+
+    const quiet = (why, r) => { if (r.code !== 0 || r.out || r.err) throw new Error(`${why}: the hook must exit 0 and say nothing (exit ${r.code}, stdout ${JSON.stringify(r.out)}, stderr ${JSON.stringify(r.err)})`); };
+    fixture('green');
+    quiet('main is green', run(start()));
+    if (records().length !== 5) throw new Error(`the green fixture adds one new run and repeats one already logged; the log has ${records().length} records, expected 5`);
+    // A rerun that turns the failing sha green gets its own row, so the panel (latest row per sha) reads it green.
+    const rerun = { conclusion: 'success', createdAt: '2026-12-05T10:00:00Z', headSha: 'b'.repeat(40), status: 'completed', updatedAt: '2026-12-05T11:00:00Z', workflowName: 'CI' };
+    fs.writeFileSync(ghOut, JSON.stringify([rerun]));
+    quiet('a rerun turned the failure green', run(start()));
+    const bRows = records().filter((r) => r.sha === 'b'.repeat(40)).map((r) => r.conclusion).join();
+    if (bRows !== 'failure,success') throw new Error(`a rerun that turned a logged failure green was not logged as its own row (rows for that sha: ${bRows})`);
+    // The verdict is per workflow: a green CodeQL on the same push does not hide a red CI, and «desde» is CI's own streak.
+    fs.writeFileSync(ghOut, JSON.stringify([
+      { conclusion: 'success', createdAt: '2026-12-07T10:00:01Z', headSha: 'f'.repeat(40), status: 'completed', updatedAt: '2026-12-07T10:05:00Z', workflowName: 'CodeQL' },
+      { conclusion: 'failure', createdAt: '2026-12-07T10:00:00Z', headSha: 'f'.repeat(40), status: 'completed', updatedAt: '2026-12-07T10:04:00Z', workflowName: 'CI' },
+      { conclusion: 'success', createdAt: '2026-12-06T10:00:01Z', headSha: 'e'.repeat(40), status: 'completed', updatedAt: '2026-12-06T10:03:00Z', workflowName: 'CodeQL' },
+      { conclusion: 'failure', createdAt: '2026-12-06T10:00:00Z', headSha: 'e'.repeat(40), status: 'completed', updatedAt: '2026-12-06T10:04:00Z', workflowName: 'CI' },
+      { conclusion: 'success', createdAt: '2026-12-05T10:00:00Z', headSha: 'd'.repeat(40), status: 'completed', updatedAt: '2026-12-05T10:04:00Z', workflowName: 'CI' },
+    ]));
+    const masked = JSON.parse(run(start()).out || '{}').systemMessage;
+    if (masked !== 'CI rojo en main: CI en fffffff, desde 2026-12-06') throw new Error(`a green workflow on the same push hid a red CI, or «desde» mixed workflows (got ${JSON.stringify(masked)})`);
+    fs.rmSync(logFile, { force: true });
+    quiet('gh is not installed', run(start(), { HARNESS_GH: path.join(tmp, 'no-such-gh') }));
+    quiet('gh fails', run(start(), { GH_FAIL: '1' }));
+    if (fs.existsSync(logFile)) throw new Error('with gh absent or failing the hook still wrote to the CI log');
+    fs.rmSync(ghArgs, { force: true });
+    git('remote', 'set-url', 'origin', 'git@gitlab.com:o/r.git');
+    quiet('origin is not on GitHub', run(start()));
+    quiet('the folder is not a git repo', run(start(tmp)));
+    if (fs.existsSync(ghArgs)) throw new Error('gh was called for a repo whose origin is not on GitHub');
+    git('remote', 'set-url', 'origin', 'https://github.com/o/r.git');
+
+    const head = git('rev-parse', 'HEAD');
+    const post = (command, cwd = repo) => ({ ...JSON.parse(read('scripts/fixtures/hooks/post-tool-use-git-push.json')), cwd, tool_input: { command } });
+    fs.rmSync(ghArgs, { force: true });
+    quiet('git status ran', run(post('git status')));
+    quiet('a commit message mentions git push', run(post('git commit -m "before git pushing"')));
+    if (fs.existsSync(pendingFile)) throw new Error('a Bash command that is not a git push noted a sha');
+    quiet('git push ran', run(post('npm test && git push -u origin feat/x')));
+    const pending = fs.existsSync(pendingFile) ? fs.readFileSync(pendingFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
+    if (pending.length !== 1 || pending[0].repo !== 'o/r' || pending[0].sha !== head || Object.keys(pending[0]).join() !== 'ts,repo,sha') throw new Error(`after a git push the HEAD sha was not noted as {ts,repo,sha} (got ${JSON.stringify(pending)}, HEAD ${head})`);
+    if (fs.existsSync(ghArgs)) throw new Error('the push hook called gh: it must never touch the network');
+    // `git -C <dir> push` from another folder notes <dir>'s repo and HEAD, not the session folder's.
+    fs.rmSync(pendingFile, { force: true });
+    quiet('git -C pushed another repo', run(post(`git -C ${repo} push`, tmp)));
+    const viaC = fs.existsSync(pendingFile) ? JSON.parse(fs.readFileSync(pendingFile, 'utf8').trim()) : null;
+    if (!viaC || viaC.repo !== 'o/r' || viaC.sha !== head) throw new Error(`git -C <dir> push did not note <dir>'s repo and HEAD (got ${JSON.stringify(viaC)})`);
+    fs.writeFileSync(ghOut, JSON.stringify([{ conclusion: 'success', createdAt: '2026-12-06T12:00:00Z', headSha: head, status: 'completed', updatedAt: '2026-12-06T12:01:00Z', workflowName: 'CI' }]));
+    quiet('the pushed sha came back green', run(start()));
+    if (fs.readFileSync(pendingFile, 'utf8').trim()) throw new Error('the next session start saw the pushed sha\'s result and left it pending');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  return 'parseOrigin · red notice with streak start · log keys + no duplicates · silent on green, gh absent, gh failing, non-GitHub origin · push notes HEAD without gh · next start clears it';
+});
+
+// Ticket verificacion-ci-panel/02: the loop already refuses to commit an approved run whose preflight skipped, but the
+// main conversation committed and pushed such runs by hand (4 of 4 times in one project). unverified-guard denies
+// `git commit` while the last mission for this checkout is NO VERIFICADA and newer than HEAD, and `git push` while an
+// unpushed commit is newer than it. A later verified run, or HARNESS_ALLOW_UNVERIFIED=1, lets it through. No network.
+//
+// Negative controls (2026-12-09, each applied to unverified-guard.js, observed, reverted — all exit 1):
+//   verification ignored ........ "a commit after a NO VERIFICADA develop-phase run was not denied … (commit: got [0,false,…])"
+//   push never checked .......... "a push carrying a commit made after the NO VERIFICADA run was not denied (push: got [false,false])"
+//   checkout filter dropped ..... "a run filed under another checkout (a worktree session) blocked this one (otherCheckout: got true)"
+//   bypass ignored .............. "HARNESS_ALLOW_UNVERIFIED=1 … did not let the commit through (bypass: got [true,true])"
+//   waves routed by name only ... "a waves run recorded under a project wrapper's name (develop-phase) … (wrapper: got [true,false])"
+//   a rejected run lifts ........ "a later run the reviews rejected lifted the block, though it verified nothing (rejected: got false)"
+//   `cd <dir> &&` ignored ....... "… was not judged against <repo> (dashC: got [true,true,false,false])"
+//   quotes kept on -C ........... "… was not judged against <repo> (dashC: got [true,false,true,true])"
+//   retry not let through ....... "a newer develop run still in progress (the retry) had its own commit denied … (retry: got true)"
+//   no 12 h limit ............... "a develop run stuck in progress for more than 12 h switched the guard off (stale: got false)"
+check('unverified-guard denies commit and push after a NO VERIFICADA mission, allows them after a verified one or on purpose', () => {
+  const script = path.join(ROOT, 'plugins/harness-guards/scripts/hooks/unverified-guard.js');
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'harness-nv-')));
+  try {
+    const repo = path.join(tmp, 'repo');
+    const projects = path.join(tmp, 'projects');
+    const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', stdio: 'pipe' }).trim();
+    fs.mkdirSync(repo);
+    git('init', '-q', '-b', 'main');
+    const commitAt = (iso) => execFileSync('git', ['-C', repo, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', iso],
+      { env: { ...process.env, GIT_COMMITTER_DATE: iso, GIT_AUTHOR_DATE: iso }, stdio: 'pipe' });
+    commitAt('2026-12-01T10:00:00Z');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    const slug = (p) => fs.realpathSync(p).replace(/[/.]/g, '-');
+    let n = 0;
+    const wf = (dir, rec) => {
+      const d = path.join(projects, dir, `sess-${n}`, 'workflows');
+      fs.mkdirSync(d, { recursive: true });
+      const file = path.join(d, `wf_${n++}.json`);
+      fs.writeFileSync(file, JSON.stringify({ status: 'completed', durationMs: 60000, ...rec }));
+      return file;
+    };
+    const phase = (iso, verification, summary) => ({ workflowName: 'develop-phase', startTime: Date.parse(iso),
+      result: { approved: true, verification, preflightPassed: verification === 'verified', handoff: { status: verification === 'verified' ? 'complete' : 'continue', summary } } });
+    const run = (command, extra = {}, cwd = repo) => {
+      const r = require('node:child_process').spawnSync('node', [script], {
+        input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command } }),
+        env: { PATH: process.env.PATH, HOME: tmp, HARNESS_PROJECTS_DIR: projects, ...extra }, encoding: 'utf8' });
+      const out = r.stdout ? JSON.parse(r.stdout) : null;
+      return { code: r.status, err: r.stderr, denied: out?.hookSpecificOutput?.permissionDecision === 'deny', reason: out?.hookSpecificOutput?.permissionDecisionReason || '' };
+    };
+    const got = {};
+    got.none = [run('git commit -m x').denied, run('git push').denied];
+    wf(slug(repo), phase('2026-12-02T10:00:00Z', 'not-verified', 'NO VERIFICADA — preflight skipped SKIP: stripe (no key). The code review passed after 1 iteration(s); nothing was committed'));
+    // The retry the deny message asks for: while a newer develop run of this repo is in progress, its commit seat passes.
+    // One stuck in progress for more than 12 h (a crash) is not a retry.
+    const stale = wf(slug(repo), { workflowName: 'develop-phase', status: 'running', startTime: Date.now() - 13 * 3600000, result: null });
+    const retry = wf(slug(repo), { workflowName: 'develop-phase', status: 'running', startTime: Date.now() - 60000, result: null });
+    got.retry = run('git add -- a.py && git commit -m "fix: x"').denied;
+    fs.rmSync(retry);
+    got.stale = run('git commit -m x').denied;
+    fs.rmSync(stale);
+    const c = run('git add -A && git commit -m "feat: x"');
+    got.commit = [c.code, c.denied, /NO VERIFICADA/.test(c.reason), /SKIP: stripe \(no key\)/.test(c.reason), /HARNESS_ALLOW_UNVERIFIED=1/.test(c.reason), c.err];
+    got.other = [run('git status').denied, run('git commit-tree x').denied, run('echo "git commit later"').denied, run('git log --grep "git push"').denied];
+    got.bypass = [run('HARNESS_ALLOW_UNVERIFIED=1 git commit -m x').denied, run('git commit -m x', { HARNESS_ALLOW_UNVERIFIED: '1' }).denied];
+    got.dashC = [run(`git -C ${repo} commit -m x`, {}, tmp).denied, run(`git -C "${repo}" commit -m x`, {}, tmp).denied,
+      run(`cd ${repo} && git add -A && git commit -m x`, {}, tmp).denied, run(`cd ${tmp} && git -C repo commit -m x`).denied];
+    // A run the reviews rejected says nothing about verification: it does not lift the block.
+    wf(slug(repo), { workflowName: 'develop-phase', startTime: Date.parse('2026-12-02T10:30:00Z'),
+      result: { approved: false, verification: null, preflightPassed: false, handoff: { status: 'blocked', summary: 'The review still rejects' } } });
+    got.rejected = run('git commit -m x').denied;
+    // Nothing unpushed is newer than the run: push carries no unverified work. A commit made after it (by bypass) is.
+    got.pushOld = run('git push origin main').denied;
+    commitAt('2026-12-02T11:00:00Z');
+    got.commitAfter = run('git commit -m y').denied;
+    const p = run('git push origin main');
+    got.push = [p.denied, /git push blocked/.test(p.reason)];
+    // A later verified run lifts both.
+    wf(slug(repo), phase('2026-12-02T12:00:00Z', 'verified', 'Code review approved after 1 iteration(s); preflight PASS'));
+    got.verified = [run('git commit -m z').denied, run('git push').denied];
+    // A run in another checkout of the same repo (a worktree session) does not block this one.
+    wf(`${slug(repo)}--claude-worktrees-other`, phase('2026-12-03T10:00:00Z', 'not-verified', 'NO VERIFICADA — preflight FAIL (exit 1)'));
+    got.otherCheckout = run('git commit -m w').denied;
+    // A develop-spec ticket worked in this checkout counts; its reason is quoted.
+    wf(slug(repo), { workflowName: 'develop-spec', startTime: Date.parse('2026-12-04T10:00:00Z'),
+      result: { tickets: [{ id: '07', status: 'blocked', workdir: repo, reason: 'NO VERIFICADA — preflight skipped ⊘ e2e', run: { verification: 'not-verified' } }] } });
+    const s = run('git commit -m v');
+    got.spec = [s.denied, /ticket 07/.test(s.reason), /⊘ e2e/.test(s.reason)];
+    // A project wrapper records the waves under its own name, develop-phase: the result's shape decides. A done ticket lifts it.
+    wf(slug(repo), { workflowName: 'develop-phase', startTime: Date.parse('2026-12-04T12:00:00Z'),
+      result: { plan: {}, brief: '', tickets: [{ id: '08', status: 'blocked', workdir: repo, reason: 'NO VERIFICADA — preflight skipped SKIP live', run: { verification: 'not-verified' } }] } });
+    const w = run('git commit -m u');
+    got.wrapper = [w.denied, /ticket 08/.test(w.reason)];
+    wf(slug(repo), { workflowName: 'develop-phase', startTime: Date.parse('2026-12-04T14:00:00Z'),
+      result: { plan: {}, brief: '', tickets: [{ id: '08', status: 'done', workdir: repo, reason: null }] } });
+    got.wrapperDone = run('git commit -m t').denied;
+    got.notRepo = run('git commit -m x', {}, tmp).denied;
+    const want = {
+      none: [false, false],
+      retry: false,
+      stale: true,
+      commit: [0, true, true, true, true, ''],
+      other: [false, false, false, false],
+      bypass: [false, false],
+      dashC: [true, true, true, true],
+      rejected: true,
+      pushOld: false,
+      commitAfter: false,
+      push: [true, true],
+      verified: [false, false],
+      otherCheckout: false,
+      spec: [true, true, true],
+      wrapper: [true, true],
+      wrapperDone: false,
+      notRepo: false,
+    };
+    const why = {
+      none: 'with no mission recorded the guard denied a commit or push',
+      stale: 'a develop run stuck in progress for more than 12 h switched the guard off',
+      retry: 'a newer develop run still in progress (the retry) had its own commit denied by the run it redoes',
+      commit: 'a commit after a NO VERIFICADA develop-phase run was not denied, or the reason does not name the skipped check and the bypass, or the hook wrote to stderr',
+      other: 'a Bash command that is not git commit/push was denied',
+      bypass: 'HARNESS_ALLOW_UNVERIFIED=1 (in front of the command or in the environment) did not let the commit through',
+      dashC: 'git -C <repo> (bare or quoted) or cd <repo> && git commit from another folder was not judged against <repo>',
+      rejected: 'a later run the reviews rejected lifted the block, though it verified nothing',
+      pushOld: 'a push with no commit newer than the unverified run was denied',
+      commitAfter: 'once HEAD is newer than the unverified run (its work was committed on purpose), commit was still denied',
+      push: 'a push carrying a commit made after the NO VERIFICADA run was not denied',
+      verified: 'a later verified run did not lift the block',
+      otherCheckout: 'a run filed under another checkout (a worktree session) blocked this one',
+      spec: 'a develop-spec ticket worked in this checkout and ended NO VERIFICADA did not block, or its reason was not quoted',
+      wrapper: 'a waves run recorded under a project wrapper\'s name (develop-phase) with a NO VERIFICADA ticket in this checkout did not block',
+      wrapperDone: 'a later waves run that landed the ticket did not lift the block',
+      notRepo: 'outside a git repo the guard denied',
+    };
+    for (const k of Object.keys(want)) {
+      if (JSON.stringify(got[k]) !== JSON.stringify(want[k])) throw new Error(`${why[k]} (${k}: got ${JSON.stringify(got[k])})`);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  return 'NO VERIFICADA run newer than HEAD → commit denied, naming the skip and the bypass · push denied only with a newer unpushed commit · verified run, other checkout, bypass, not a repo → allowed';
 });
 
 check('dashboard-harness runs the script and never parses transcripts itself', () => {
@@ -3493,6 +3853,71 @@ check('develop-phase uiCheck: a BLOCK goes back before review, warnings reach th
   return 'off by default · BLOCK → implementer, no review · WARN → code reviewer only · cannot run → NOT VERIFIED (allowSkipped accepts) · stuck → blocked';
 });
 
+// Ticket verificacion-ci-panel/01: a run whose reviews approve but whose preflight skips (or fails, or whose ui-check did
+// not run) used to hand off "Code and spec reviews approved … preflight NOT VERIFIED", and the main conversation read
+// "approved" and committed and pushed it anyway (4 of 4 times in one project). The result now carries
+// verification: 'not-verified' and the summary opens with "NO VERIFICADA —" and never says "approved". handoff.status stays
+// continue (the handoff contract is closed, PRD-001 F4) and approved stays true (the retry loop reads it).
+//
+// Negative controls (2026-12-06, each applied to develop-phase.js, observed, reverted — all exit 1):
+//   verification always 'verified' when approved ..... "an approved run whose preflight skipped … (got [\"verified\",…])"
+//   the NO VERIFICADA summary back to the old one .... same message (got ["not-verified",true,"continue",false,false,true,…])
+check('develop-phase NO VERIFICADA: approved with a skipped or failed preflight is not-verified, never committed, never "approved"', () => {
+  const harness = (file) => {
+    const src = require('fs').readFileSync(file, 'utf8').replace(/^export /m, '');
+    const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
+    const run = async (args, preflight, ui, reject = false) => {
+      const calls = [];
+      const agent = async (prompt, o) => {
+        const l = String(o.label); calls.push(l);
+        if (l.startsWith('ui:')) return ui;
+        if (reject && l.startsWith('review')) return '[FAIL] a — x\nREJECTED';
+        if (l === 'preflight') return preflight;
+        if (l === 'commit') return { committed: true, hash: 'abc', message: 'feat: x', note: '' };
+        return l.startsWith('review') || l.startsWith('spec') ? '[PASS] a — x\nAPPROVED' : l === 'scout' ? 'B' : l === 'analyst' ? 'P' : 'impl';
+      };
+      const out = await new AsyncFn('args', 'agent', 'log', 'phase', src)({ task: 'T', maxIter: 1, commit: true, ...args }, agent, () => {}, () => {});
+      return { out, calls };
+    };
+    const shape = ({ out, calls }) => [out.verification, out.approved, out.handoff.status, /^NO VERIFICADA — /.test(out.handoff.summary),
+      !/approved/i.test(out.handoff.summary), out.handoff.evidence.includes('verification: not-verified'), out.commit, calls.includes('commit')];
+    (async () => {
+      const clean = await run({}, { exitCode: 0, skipped: [], failedCheck: null, tail: '' });
+      const skip = await run({}, { exitCode: 0, skipped: ['SKIP: stripe (no key)', '⊘ e2e — no browser'], failedCheck: null, tail: '' });
+      const fail = await run({}, { exitCode: 1, skipped: [], failedCheck: 'typecheck', tail: 'error' });
+      const down = await run({ uiCheck: true }, { exitCode: 0, skipped: [], failedCheck: null, tail: '' },
+        { exitCode: 3, blocking: [], warnings: [], report: 'ui-check: NOT VERIFIED — http://localhost:5175/ did not answer' });
+      const rejected = await run({}, { exitCode: 0, skipped: [], failedCheck: null, tail: '' }, null, true);
+      console.log(JSON.stringify({
+        clean: [clean.out.verification, clean.out.handoff.status, clean.out.handoff.evidence.includes('verification: verified'), clean.calls.includes('commit')],
+        skip: shape(skip),
+        skipNamed: [skip.out.handoff.summary.includes('SKIP: stripe (no key)'), skip.out.handoff.summary.includes('⊘ e2e — no browser')],
+        fail: shape(fail),
+        failNamed: /preflight FAIL \(exit 1 · typecheck\)/.test(fail.out.handoff.summary),
+        down: shape(down),
+        rejected: [rejected.out.verification, rejected.out.approved, rejected.out.handoff.status],
+      }));
+    })().catch((e) => console.log('THREW ' + e.stack));
+  };
+  const out = execFileSync('node', ['-e', `(${harness})(process.argv[1])`, path.join(ROOT, DEVELOP_PHASE)], { encoding: 'utf8' }).trim();
+  if (out.startsWith('THREW')) throw new Error(`the develop-phase loop throws on an unverified run — ${out.slice(6, 300)}`);
+  const r = JSON.parse(out);
+  const NV = ['not-verified', true, 'continue', true, true, true, null, false];
+  const want = {
+    clean: [['verified', 'complete', true, true], 'a clean approved run is not verification: verified, complete and committed'],
+    skip: [NV, 'an approved run whose preflight skipped checks is not verification: not-verified with a "NO VERIFICADA —" summary free of "approved", or it was committed'],
+    skipNamed: [[true, true], 'the NO VERIFICADA summary does not name the skipped checks'],
+    fail: [NV, 'an approved run whose last preflight failed is not verification: not-verified with a "NO VERIFICADA —" summary free of "approved", or it was committed'],
+    failNamed: [true, 'the NO VERIFICADA summary of a failed preflight does not say which check failed'],
+    down: [NV, 'an approved run whose ui-check could not open the app is not verification: not-verified with a "NO VERIFICADA —" summary, or it was committed'],
+    rejected: [[null, false, 'blocked'], 'a run the reviews rejected reports a verification state — there is nothing to verify'],
+  };
+  for (const [k, [v, why]] of Object.entries(want)) {
+    if (JSON.stringify(r[k]) !== JSON.stringify(v)) throw new Error(`${why} (got ${JSON.stringify(r[k])})`);
+  }
+  return 'clean → verified + commit · skipped, failed preflight or ui-check not run → not-verified, "NO VERIFICADA —", no commit';
+});
+
 // develop-spec (PRD-004 §4) is develop-phase's loop inlined by scripts/build-workflows.js — a workflow runs another
 // only one level deep and the wrapper spends it — plus a scheduler. Each scheduling rule is a way to go quiet wrong:
 // code before the human approved the breakdown, a dependent started before its blocker merged, more tickets in
@@ -3722,6 +4147,47 @@ check('develop-spec plumbing: a red baseline preflight stops before any implemen
     if (JSON.stringify(r[k]) !== JSON.stringify(v)) throw new Error(`${why} (got ${JSON.stringify(r[k])})`);
   }
   return 'red or skipping baseline → stop before any implementer · never-started ticket → tidied, still ready-for-agent · conflict → one attempt, disclosed';
+});
+
+// Ticket verificacion-ci-panel/01, on the waves: a ticket whose reviews approve but whose preflight skips a check is not
+// merged and not marked done — it was blocked before, but its reason read as the generic nextStep. Now the reason and the
+// ticket's blocked line open with "NO VERIFICADA —".
+//
+// Negative control (2026-12-06, applied to workflow-src/develop-spec.js and rebuilt, observed, reverted — exit 1):
+//   the not-verified reason back to blocker || nextStep .... "… its reason does not open with NO VERIFICADA (got […,false,false])"
+check('develop-spec NO VERIFICADA: an approved ticket whose preflight skipped is blocked, never merged, its reason says NO VERIFICADA', () => {
+  const harness = (file) => {
+    const src = require('fs').readFileSync(file, 'utf8').replace(/^export /m, '');
+    const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
+    const T = (id) => ({ id, file: `${id}-x.md`, title: `T${id}`, status: 'ready-for-agent', blockedBy: [], migration: false, seams: [] });
+    const calls = [];
+    const agent = async (prompt, o) => {
+      const l = String(o.label); calls.push({ l, prompt });
+      if (l === 'read') return { root: '/r', branch: 'main', head: 'h0', dirty: [], agents: [], error: null, tickets: [T('01'), T('02')] };
+      const [id, ...rest] = l.split(':'); const seat = rest.join(':');
+      if (id === 'final') return '[PASS] a — x\nAPPROVED';
+      if (seat === 'worktree') return { done: true, fresh: true, note: '' };
+      if (seat === 'baseline') return { exitCode: 0, skipped: [], failedCheck: null, tail: '' };
+      if (seat === 'preflight') return { exitCode: 0, skipped: id === '01' ? ['SKIP: stripe (no key)'] : [], failedCheck: null, tail: '' };
+      if (seat === 'mark' || seat === 'tidy') return { done: true, hash: 'k', note: '' };
+      if (seat === 'merge') return { merged: true, hash: `m${id}`, cleaned: true, note: '' };
+      if (seat.startsWith('review') || seat.startsWith('spec')) return '[PASS] a — x\nAPPROVED';
+      if (seat === 'commit') return { committed: true, hash: `c${id}`, message: 'feat: x', note: '' };
+      return 'x';
+    };
+    (async () => {
+      const out = await new AsyncFn('args', 'agent', 'log', 'phase', src)({ tickets: 'docs/tickets/prd-9', maxIter: 1, confirmed: true }, agent, () => {}, () => {});
+      const t1 = out.tickets.find((t) => t.id === '01');
+      const has = (l) => calls.some((c) => c.l === l);
+      console.log(JSON.stringify([out.tickets.map((t) => `${t.id}:${t.status}`).join(' '), has('01:merge'), has('01:commit'), has('02:merge'),
+        /^NO VERIFICADA — preflight skipped SKIP: stripe \(no key\)/.test(t1.reason ?? ''), /NO VERIFICADA — /.test(calls.find((c) => c.l === '01:mark')?.prompt ?? '')]));
+    })().catch((e) => console.log('THREW ' + e.stack));
+  };
+  const out = execFileSync('node', ['-e', `(${harness})(process.argv[1])`, path.join(ROOT, 'plugins/harness-loops/workflows/develop-spec.js')], { encoding: 'utf8' }).trim();
+  if (out.startsWith('THREW')) throw new Error(`develop-spec throws when run — ${out.slice(6)}`);
+  const want = ['01:blocked 02:done', false, false, true, true, true];
+  if (out !== JSON.stringify(want)) throw new Error(`an approved ticket whose preflight skipped was merged, committed or marked done, or its reason does not open with NO VERIFICADA (got ${out})`);
+  return 'approved + skipped → blocked, no commit, no merge, reason and blocked line "NO VERIFICADA —" · the other ticket lands';
 });
 
 // develop-spec schedules what the tickets declare; it never decided the split. In the first 26 plans (2026-10-10 →
@@ -4244,6 +4710,28 @@ check('develop-phase-pi: loop in code — pass commits, D25a refuses, BLOQUEO st
   return 'pass → complete + commit · same family → exit 2 · BLOQUEO → blocked at 0 iter · SKIP → continue, no commit';
 });
 
+// Ticket verificacion-ci-panel/01 on Pi: the same verification field and "NO VERIFICADA —" summary as develop-phase.js.
+// Negative control (2026-12-06, applied to develop-phase-pi.js, observed, reverted — exit 1):
+//   the NO VERIFICADA summary back to the old one .... "an approved Pi run whose preflight skipped … (got […,false,…])"
+check('develop-phase-pi NO VERIFICADA: approved with a skipped preflight is not-verified, exit 1, no commit, never "aprobó"', () => {
+  const { run, done } = piLoop();
+  try {
+    const skip = run('nv-skip', { preflight: 'echo "SKIP notion:verify"; exit 0' });
+    const fail = run('nv-fail', { preflight: 'echo boom; exit 4' });
+    const clean = run('nv-clean');
+    const shape = (r) => r.out && [r.code, r.out.verification, r.out.approved, r.out.handoff.status, /^NO VERIFICADA — /.test(r.out.handoff.summary),
+      !/aprob|approved/i.test(r.out.handoff.summary), r.out.handoff.evidence.includes('verification: not-verified'), r.out.commit, r.log.length];
+    const NV = [1, 'not-verified', true, 'continue', true, true, true, null, 1];
+    const got = { skip: shape(skip), skipNamed: skip.out && skip.out.handoff.summary.includes('SKIP notion:verify'), fail: shape(fail),
+      clean: clean.out && [clean.code, clean.out.verification, clean.out.handoff.status, clean.out.handoff.evidence.includes('verification: verified')] };
+    const want = { skip: NV, skipNamed: true, fail: NV, clean: [0, 'verified', 'complete', true] };
+    for (const k of Object.keys(want)) {
+      if (JSON.stringify(got[k]) !== JSON.stringify(want[k])) throw new Error(`an approved Pi run whose preflight skipped or failed is not verification: not-verified with a "NO VERIFICADA —" summary naming the skip, or it committed (${k}: got ${JSON.stringify(got[k])})`);
+    }
+  } finally { done(); }
+  return 'skipped or failed preflight → not-verified, "NO VERIFICADA —", exit 1, no commit · clean → verified';
+});
+
 // PRD-004 §7, ticket 01: the Pi loop agrees seams, works test-first, accepts the skips a project declares and
 // tells its reviewer it is read-only — the same rules as workflows/develop-phase.js, held here by stub seats.
 // The two loop fixes of loops 1.8, on Pi. Negative controls (2026-11-26, each applied to develop-phase-pi.js, observed,
@@ -4500,6 +4988,8 @@ case "$HARNESS_SEAT" in
   scout) echo "brief: x" ;;
   analyst) echo "1. x" ;;
   implementer-*) echo "S $ID" >> "$FAKE_TRACE"; sleep 0.4
+    # Two tickets in flight that collide: 01 has to land first, whatever the machine's load, so 02 is the one that conflicts.
+    if [ -n "$FAKE_CONFLICT" ] && [ "$ID" != "01" ]; then sleep 2; fi
     if [ -n "$FAKE_CONFLICT" ]; then echo "$ID" > shared.txt; elif [ -f base2.txt ]; then echo "base2" > "t$ID.txt"; elif [ -f t01.txt ]; then echo "has01" > "t$ID.txt"; else echo "$ID" > "t$ID.txt"; fi
     echo "E $ID" >> "$FAKE_TRACE"; echo "t$ID.txt" ;;
   reviewer-*) printf '[PASS] a — x\\nAPROBADO\\n' ;;
@@ -4575,6 +5065,9 @@ esac
     const oldGate = run({ '01': T('01') }, { args: ['--confirmed', '--preflight', 'test -f secret.json', '--no-baseline-preflight'] });
     const redBase = run(three, { args: ['--confirmed', '--preflight', 'echo boom; exit 3'] });
     const skipBase = run({ '01': T('01') }, { args: ['--confirmed', '--preflight', 'echo "SKIP live"'] });
+    // Ticket verificacion-ci-panel/01: approved but the ticket's own preflight skips → blocked, never merged, "NO VERIFICADA —".
+    // Control (2026-12-06, the reason back to blocker || nextStep in develop-spec-pi.js, reverted): exit 1, got ["01:blocked",false,"0","blocked"].
+    const nvGate = run({ '01': T('01') }, { args: ['--confirmed', '--preflight', 'echo "SKIP live"', '--no-baseline-preflight'] });
     const badSetup = run({ '01': T('01'), '02': T('02') }, { args: ['--confirmed', '--worktree-setup', 'exit 7'] });
     const note = run(three, { args: ['--confirmed', '--integrate', 'open a PR and wait for CI'] });
     const envSetup = run(three, { args: ['--worktree-setup', 'cp ../.env .'] });
@@ -4598,6 +5091,7 @@ esac
       setup: [st(setup), st(nosetup), nosetup.order.length, nosetup.status('01-x.md'), nosetup.sh('git worktree list | wc -l'), nosetup.sh("git branch --list 'spec/*' | wc -l"), st(oldGate), oldGate.order.length],
       redBase: [st(redBase), redBase.order.length, redBase.sh('git worktree list | wc -l'), redBase.sh("git log --format=%s | grep -c 'chore(tickets)' || true"), /nothing ran: the preflight \(echo boom; exit 3\) fails in a fresh worktree/.test(redBase.out?.brief), /Waiting \(2\):\n- 02 — T02: the run stopped before its turn\n- 03 — T03: blocked by 01 \(not-started\)/.test(redBase.out?.brief)],
       skipBase: [st(skipBase), skipBase.order.length, /SKIP live/.test(skipBase.out?.brief)],
+      notVerified: [st(nvGate), /^NO VERIFICADA — preflight saltó SKIP live/.test(nvGate.out?.tickets[0]?.reason || ''), nvGate.sh("git log --format=%s | grep -c '^merge: ' || true"), nvGate.status('01-x.md')],
       badSetup: [st(badSetup), badSetup.order.length, badSetup.status('01-x.md'), badSetup.sh('git worktree list | wc -l'), badSetup.sh("git branch --list 'spec/*' | wc -l"), /Not started \(2\)/.test(badSetup.out?.brief)],
       config: [note.out?.handoff.status, note.order.length, /neither \{branch\} nor a git merge/.test(note.out?.handoff.blocker), /names a secret file/.test(envSetup.out?.plan.warnings[0] || '')],
       healed: [st(healed), healed.code, healed.sh('cat shared.txt | tr "\\n" ,'), /02 landed after a seat resolved a merge conflict with main/.test(healed.out?.brief), healed.sh('git worktree list | wc -l')],
@@ -4628,6 +5122,7 @@ esac
       setup: [['01:done', '01:not-started', 0, 'ready-for-agent', '1', '0', '01:blocked', 2], '--worktree-setup did not run in the worktree before its ticket (the gitignored file the preflight reads must be copied in), or a preflight that cannot pass in a fresh worktree was found only after an implementer ran, or --no-baseline-preflight did not restore the old order'],
       redBase: [['01:not-started 02:ready-for-agent 03:ready-for-agent', 0, '1', '0', true, true], 'a preflight that is red before any ticket changed a line did not stop the run with every ticket still ready-for-agent and nothing left behind'],
       skipBase: [['01:not-started', 0, true], 'a preflight that skips an undeclared check in a fresh worktree still started a ticket'],
+      notVerified: [['01:blocked', true, '0', 'blocked'], 'an approved ticket whose own preflight skipped was merged or marked done, or its reason does not open with "NO VERIFICADA —" (ticket verificacion-ci-panel/01)'],
       badSetup: [['01:not-started 02:not-started', 0, 'ready-for-agent', '1', '0', true], 'a ticket whose worktree setup failed was committed as blocked, or left an empty worktree or branch behind'],
       config: [['blocked', 0, true, true], 'an --integrate that is a note and not a merge command was run, or a --worktree-setup that copies a secret was not warned about on the plan'],
       healed: [['01:done 02:done', 0, '01,02,', true, '1'], 'a merge conflict between two tickets in flight was not resolved once in the ticket\'s worktree (both sides kept, preflight green, merged), or the brief does not disclose the unreviewed resolution'],

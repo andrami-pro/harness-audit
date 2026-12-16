@@ -1,0 +1,4 @@
+[
+  {"conclusion":"success","createdAt":"2026-12-06T09:00:00Z","headSha":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","status":"completed","updatedAt":"2026-12-06T09:02:15Z","workflowName":"CI"},
+  {"conclusion":"failure","createdAt":"2026-12-05T10:00:00Z","headSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","status":"completed","updatedAt":"2026-12-05T10:04:30Z","workflowName":"CI"}
+]

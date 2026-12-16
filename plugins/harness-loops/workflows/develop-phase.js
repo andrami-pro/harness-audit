@@ -612,12 +612,22 @@ const verdictLines = linesOf(lastReview)
 const specLines = doSpec ? linesOf(lastSpec).map((l) => `spec: ${l}`) : []
 const openFails = [...verdictLines, ...specLines].filter((l) => /^(?:spec: )?\[FAIL\]/.test(l))
 const rejecting = axes ? `${[!axes.code.approved && 'code', axes.spec && !axes.spec.approved && 'spec'].filter(Boolean).join(' and ')} review` : 'review'
+// Approved by the reviews is not verified: a skipped or failed preflight, or a ui-check that did not pass, makes the run
+// NOT VERIFIED, and its summary says so first, without the word the main conversation used to read as a go-ahead.
+// The handoff contract is closed (PRD-001 F4), so the state lives in its own result field; status stays continue.
+const verification = !approved ? null : preflightPassed && uiOk ? 'verified' : 'not-verified'
+const unverified = [
+  ...(preflight?.exitCode === 0 && skipped.length ? [`preflight skipped ${skipped.join(' · ')}`] : !preflightPassed ? [`preflight ${preflightState}`] : []),
+  ...(uiOk ? [] : [`ui-check ${uiState}`]),
+]
 const handoff = {
   status: approved && preflightPassed && uiOk ? 'complete' : approved ? 'continue' : 'blocked',
-  summary: approved
+  summary: verification === 'not-verified'
+    ? `NO VERIFICADA — ${unverified.join('; ')}. The ${doSpec ? 'code and spec reviews' : 'code review'} passed after ${iteration} iteration(s); nothing was committed`
+    : approved
     ? `${doSpec ? 'Code and spec reviews' : 'Reviewer'} approved after ${iteration} iteration(s); ${uiState ? `ui-check ${uiState}; ` : ''}preflight ${preflightState}${commit?.committed ? `; commit ${commit.hash}` : ''}`
     : uiBlocked ? `ui-check still blocks after ${maxIter} iteration(s)` : `The ${rejecting} still rejects after ${maxIter} iteration(s)`,
-  evidence: [...verdictLines, ...specLines, ...(uiState ? [`ui-check: ${uiState}${uiAccepted ? ' (accepted by allowSkipped)' : ''}`] : []), `preflight: ${preflightState}`, ...skipped.map((l) => `preflight skipped: ${l}`),
+  evidence: [...(verification ? [`verification: ${verification}`] : []), ...verdictLines, ...specLines, ...(uiState ? [`ui-check: ${uiState}${uiAccepted ? ' (accepted by allowSkipped)' : ''}`] : []), `preflight: ${preflightState}`, ...skipped.map((l) => `preflight skipped: ${l}`),
     ...allowedSkips.map((l) => `preflight skipped (allowed by config): ${l}`)],
   ...(approved ? {} : { blocker: uiBlocked ? `ui-check BLOCK — ${lastUi.report.split('\n').filter((l) => l.startsWith('BLOCK')).join(' · ')}`
     : openFails.join(' · ') || 'reviewer returned REJECTED with no [FAIL] line' }),
@@ -626,7 +636,7 @@ const LABEL = 'Reported by the implementer/reviewer seats — not independently 
 const integrate = cfg.integrate ? `, then ${cfg.integrate}` : ''
 
 return {
-  task, iterations: iteration, approved, preflightPassed, commit, handoff, routing, axes,
+  task, iterations: iteration, approved, verification, preflightPassed, commit, handoff, routing, axes,
   seams: { agreed: agreedSeams.length > 0, list: seams },
   ...(ECONOMY ? { economy: true } : {}),
   ...(UI_CMD ? { uiCheck: uiState } : {}),
