@@ -37,8 +37,7 @@ What every project on the machine gets, whatever its stack:
   `baseline/VERSION` and offers `/harness-guards:catch-up`, which commits the deny rules of `baseline/deny.json`,
   gets the gate green once, audits the project's prompts and checks CI. It keeps a copy of the baseline in
   `~/.claude/harness-baseline/`, and of `pi/harness-baseline.ts` in `~/.pi/agent/extensions/` when Pi is installed.
-
-The deny rules themselves are yours to register in `~/.claude/settings.json`; no hook edits that file.
+  The deny rules themselves are yours to register in `~/.claude/settings.json`; no hook edits that file.
 
 ## Watch them run — `/dashboard-harness`
 
