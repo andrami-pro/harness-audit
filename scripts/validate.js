@@ -102,7 +102,7 @@ const SPLIT = {
     skills: [],
     commands: ['catch-up', 'dashboard-harness', 'session-review'],
     agents: [],
-    hooks: ['baseline-check', 'block-no-verify', 'ci-watch', 'destructive-guard', 'loop-telemetry', 'project-gate', 'quota-watch', 'repeat-tool-guard', 'secret-scan', 'unverified-guard', 'weekly-review'],
+    hooks: ['baseline-check', 'block-no-verify', 'ci-watch', 'destructive-guard', 'loop-telemetry', 'project-gate', 'quota-watch', 'repeat-tool-guard', 'secret-file-guard', 'secret-scan', 'unverified-guard', 'weekly-review'],
   },
 };
 // A module two plugins need ships in each of them, byte for byte; the first plugin listed holds the
@@ -243,7 +243,7 @@ check('each plugin is self-contained: copied alone, every path it names resolves
     }
   });
   const totals = Object.entries(union).map(([k, v]) => `${v.length} ${k}`).join(', ');
-  if (totals !== '1 skills, 7 commands, 7 agents, 14 hooks') throw new Error(`the three plugins ship ${totals}; expected 1 skills, 7 commands, 7 agents, 14 hooks (2.9.0's 6 commands and 7 hooks, sync-workflows, weekly-review, quota-watch, the baseline: catch-up, baseline-check, project-gate, ci-watch and unverified-guard)`);
+  if (totals !== '1 skills, 7 commands, 7 agents, 15 hooks') throw new Error(`the three plugins ship ${totals}; expected 1 skills, 7 commands, 7 agents, 15 hooks (2.9.0's 6 commands and 7 hooks, sync-workflows, weekly-review, quota-watch, the baseline: catch-up, baseline-check, project-gate, ci-watch and unverified-guard, and secret-file-guard)`);
   return `${lines.join(' · ')} — union ${totals}`;
 });
 
