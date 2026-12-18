@@ -1,0 +1,147 @@
+#!/usr/bin/env node
+// claude-min — Claude Code with a short prompt, four tools and the guards, on the same sign-in as `claude`.
+//
+// It starts the unmodified `claude` binary without skills, MCP servers, plugins or the user's own settings, and puts
+// back what protects the machine: the deny rules and the guard hooks of this plugin, including the Stop gate that
+// runs the project's check. Read, Edit and Write stay because secret-scan watches file writes: with Bash alone it
+// would see nothing.
+//
+// Usage: claude-min [any claude flag] ["prompt"]     e.g. claude-min -p "fix the failing test" --effort medium
+//        claude-min --review [claude flags] -p "prompt"
+//            after the work, a second agent with a fresh context checks it (tests broken on purpose in a copy, never in
+//            the project); if it finds problems, the first agent gets its report for one round of fixes. The prompt
+//            must be the last argument. The reviewer's model comes from ~/.agents/model-lineup.json (defaults.reviewer)
+//            unless --review-model <id> is given; its effort with --review-effort (default medium).
+//        claude-min --review-only [--base <ref>] [claude flags] "what the change was for"
+//            only the independent check, on the change already in the working tree (and the commits since <ref>):
+//            prints the reviewer's report; exit 0 when it ends VERDICT: CLEAN, 3 when VERDICT: FIX. For a normal session
+//            that wants a second opinion before it calls the work done (the /dev-min-review skill).
+//        claude-min --print-settings                 the settings it passes, as JSON
+
+'use strict';
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const ROOT = path.resolve(path.dirname(fs.realpathSync(__filename)), '..');
+const readJson = (f, fallback) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return fallback; } };
+const hook = (name, timeout) => ({ type: 'command', command: `node ${JSON.stringify(path.join(ROOT, 'scripts', 'hooks', name))}`, ...(timeout ? { timeout } : {}) });
+
+const userDeny = readJson(path.join(os.homedir(), '.claude', 'settings.json'), {}).permissions?.deny ?? [];
+const baseDeny = JSON.parse(fs.readFileSync(path.join(ROOT, 'baseline', 'deny.json'), 'utf8'));
+
+const settings = {
+  permissions: { deny: [...new Set([...baseDeny, ...userDeny])] },
+  attribution: { commit: '', pr: '' },
+  hooks: {
+    PreToolUse: [
+      { matcher: 'Bash', hooks: [hook('destructive-guard.js'), hook('block-no-verify.js'), hook('unverified-guard.js', 10)] },
+      { matcher: 'Write|Edit', hooks: [hook('secret-scan.js')] },
+      { matcher: 'Bash|Read|Edit|Write|Grep|Glob', hooks: [hook('secret-file-guard.js')] },
+    ],
+    Stop: [{ hooks: [hook('project-gate.js', 300)] }],
+  },
+};
+
+// --system-prompt turns off the automatic loading of CLAUDE.md, so the project's own file is passed here. The first
+// one found at the repository root wins; @imports inside it are not followed, the agent can open them itself.
+function projectInstructions() {
+  const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+  const root = top.status === 0 ? top.stdout.trim() : process.cwd();
+  for (const name of ['CLAUDE.md', path.join('.claude', 'CLAUDE.md'), 'AGENTS.md']) {
+    const file = path.join(root, name);
+    if (fs.existsSync(file)) return `\n# Project instructions (${file})\n\n${fs.readFileSync(file, 'utf8')}`;
+  }
+  return '';
+}
+
+const args = process.argv.slice(2);
+if (args[0] === '--print-settings') {
+  process.stdout.write(`${JSON.stringify(settings, null, 2)}\n`);
+  process.exit(0);
+}
+
+const base = (prompt, tools = 'Bash,Read,Edit,Write') => [
+  '--system-prompt', prompt + projectInstructions(),
+  '--tools', tools,
+  '--setting-sources', 'project,local',
+  '--settings', JSON.stringify(settings),
+  '--strict-mcp-config',
+  '--disable-slash-commands',
+];
+const MIN = fs.readFileSync(path.join(ROOT, 'scripts', 'min', 'prompt.md'), 'utf8');
+
+const reviewOnly = args.includes('--review-only');
+if (!args.includes('--review') && !reviewOnly) {
+  const r = spawnSync('claude', [...base(MIN), ...args], { stdio: 'inherit' });
+  if (r.error) {
+    process.stderr.write(`claude-min: could not start claude (${r.error.message})\n`);
+    process.exit(127);
+  }
+  process.exit(r.status ?? 1);
+}
+
+// --review: work, independent check, one round of fixes.
+const take = (flag, fallback) => {
+  const i = args.indexOf(flag);
+  if (i < 0) return fallback;
+  const v = args[i + 1];
+  args.splice(i, 2);
+  return v;
+};
+args.splice(args.indexOf(reviewOnly ? '--review-only' : '--review'), 1);
+if (reviewOnly && !args.includes('-p') && !args.includes('--print')) args.unshift('-p');
+const lineup = readJson(path.join(os.homedir(), '.agents', 'model-lineup.json'), {});
+const reviewModel = take('--review-model', lineup.defaults?.reviewer?.model ?? 'claude-opus-5-5');
+const reviewEffort = take('--review-effort', 'medium');
+const wantJson = take('--output-format', 'text') === 'json';
+const since = take('--base', null);
+const task = args.pop();
+if (!args.includes('-p') && !args.includes('--print')) {
+  process.stderr.write('claude-min --review runs without a terminal: pass -p and put the prompt last\n');
+  process.exit(2);
+}
+const shared = args.filter((a, i) => !['--model', '--effort'].includes(args[i - 1]) && !['--model', '--effort'].includes(a));
+
+function run(step, extra, prompt) {
+  const r = spawnSync('claude', [...extra, '--output-format', 'json', prompt], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit'] });
+  let out;
+  try { out = JSON.parse(r.stdout); } catch { process.stderr.write(`claude-min: the ${step} step gave no result\n`); process.exit(r.status || 1); }
+  return { step, out, cost: out.total_cost_usd ?? 0, turns: out.num_turns, ms: out.duration_ms };
+}
+
+const REVIEW = fs.readFileSync(path.join(ROOT, 'scripts', 'min', 'review.md'), 'utf8');
+const review = () => run('review', [...base(REVIEW, 'Bash,Read'), ...shared, '--model', reviewModel, '--effort', reviewEffort],
+  `Review the change for this task:\n\n${task}${since ? `\n\nThe change also includes the commits since ${since} (\`git diff ${since}\`).` : ''}`);
+
+if (reviewOnly) {
+  const r = review();
+  const text = r.out.result ?? '';
+  if (wantJson) process.stdout.write(`${JSON.stringify({ review: text, total_cost_usd: r.cost, turns: r.turns, ms: r.ms, model: Object.keys(r.out.modelUsage ?? {})[0] }, null, 2)}\n`);
+  else process.stdout.write(`${text}\n`);
+  process.exit(r.out.is_error ? 1 : /VERDICT:\s*FIX/.test(text) ? 3 : 0);
+}
+
+const steps = [run('work', [...base(MIN), ...args], task)];
+steps.push(review());
+const report = steps[1].out.result ?? '';
+if (/VERDICT:\s*FIX/.test(report)) {
+  steps.push(run('fix', [...base(MIN), ...args, '--resume', steps[0].out.session_id],
+    'An independent reviewer checked your work. Its report is below. Fix each point that holds up; when you think a ' +
+    'point is wrong, say why in your final answer instead of changing code. Keep to the task. Finish as before: what ' +
+    `changed, how you checked it, what is left.\n\n<review>\n${report}\n</review>`));
+  // A resumed session reports the whole session's cost, work included: keep only what the fix round added.
+  const fix = steps[2];
+  fix.cost = Math.max(0, fix.cost - steps[0].cost);
+}
+const last = steps[steps.length - 1].step === 'review' ? steps[0] : steps[steps.length - 1];
+const total = steps.reduce((s, x) => s + x.cost, 0);
+if (wantJson) {
+  process.stdout.write(`${JSON.stringify({ result: last.out.result, total_cost_usd: total, review: report,
+    steps: steps.map(({ step, cost, turns, ms, out }) => ({ step, cost, turns, ms, session_id: out.session_id, model: Object.keys(out.modelUsage ?? {})[0] })) }, null, 2)}\n`);
+} else {
+  process.stdout.write(`${last.out.result}\n`);
+}
+process.exit(last.out.is_error ? 1 : 0);
