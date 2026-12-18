@@ -84,12 +84,13 @@ Each row is backed by at least one recorded run. Waves, reports, evals and where
 /plugin install harness-guards@harness-audit    # protect and observe
 ```
 
-`harness-guards` installs five guards that run on every session:
+`harness-guards` installs six guards that run on every session:
 
 | Hook | What it blocks |
 |---|---|
 | `destructive-guard` | `rm -rf` against root/home, `git checkout --force`, `git clean -fdx`, `git reset --hard origin/*`, writes to block devices |
 | `secret-scan` | Writing files that contain credential patterns (`sk-…`, `ghp_…`, `AKIA…`, PEM private keys, Slack tokens) |
+| `secret-file-guard` | Any tool call that names a file listed as secret in `~/.claude/secret-files` or the project's `.claude/secret-files` |
 | `block-no-verify` | `git commit/push --no-verify` — the pre-commit gate cannot be silently bypassed |
 | `unverified-guard` | `git commit` and `git push` after the last develop-phase or develop-spec run for this checkout ended NO VERIFICADA; `HARNESS_ALLOW_UNVERIFIED=1` in front of the command commits on purpose |
 | `repeat-tool-guard` | Nothing — it is advisory. After 3, 5 and 8 consecutive identical tool calls it reminds the model to re-read the last result and change approach; a human prompt resets the count |
