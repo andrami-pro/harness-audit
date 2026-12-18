@@ -102,7 +102,7 @@ const SPLIT = {
     skills: [],
     commands: ['catch-up', 'dashboard-harness', 'session-review'],
     agents: [],
-    hooks: ['baseline-check', 'block-no-verify', 'ci-watch', 'destructive-guard', 'loop-telemetry', 'project-gate', 'quota-watch', 'repeat-tool-guard', 'secret-scan', 'unverified-guard', 'weekly-review'],
+    hooks: ['baseline-check', 'block-no-verify', 'ci-watch', 'destructive-guard', 'loop-telemetry', 'project-gate', 'quota-watch', 'repeat-tool-guard', 'secret-file-guard', 'secret-scan', 'unverified-guard', 'weekly-review'],
   },
 };
 // A module two plugins need ships in each of them, byte for byte; the first plugin listed holds the

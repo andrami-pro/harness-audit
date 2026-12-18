@@ -4,6 +4,17 @@ Every change to the harness that an operator can notice, newest first. Each entr
 not how it is built. Minor internal fixes live in the commits; they make the list only when they
 change behavior.
 
+## 2026-12-18 · claude-min, an independent reviewer and light waves (guards 1.10.0, loops 1.13.0)
+
+- **`claude-min`** starts Claude Code light: a short prompt, four tools, the guards. `--review` adds a reviewer in a
+  fresh context and one round of fixes; `--review-only` runs the reviewer alone.
+- **`develop-spec-min.js`** works a ticket folder in waves with `claude-min --review`, without the Workflow runtime.
+  Merge conflicts are resolved in the ticket's worktree.
+- **`secret-file-guard`** blocks any tool call that names a file listed in `~/.claude/secret-files` or the project's
+  `.claude/secret-files`.
+- Blind-judged on scrap-ui: 88-89 points against 82 for develop-phase on small tickets and 76 for plain Claude on large
+  ones.
+
 ## 2026-12-16 · The panel becomes a dashboard, in three languages (guards 1.9.0)
 
 The panel was a list of numbers. It is now a dashboard in the colours of andrami.pro, light or dark with the system.

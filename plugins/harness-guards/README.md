@@ -15,6 +15,7 @@ folder.
 |---|---|
 | `destructive-guard` | `rm -rf` against root/home, `git checkout --force`, `git clean -fdx`, `git reset --hard origin/*`, writes to block devices |
 | `secret-scan` | Writing files that contain credential patterns (`sk-…`, `ghp_…`, `AKIA…`, PEM private keys, Slack tokens) |
+| `secret-file-guard` | Any Bash, Read, Edit, Write, Grep or Glob call that names a file listed as secret, one entry per line (name, path or glob) in `~/.claude/secret-files` or the project's `.claude/secret-files`; it reads the call's text, so a name built at run time gets through |
 | `block-no-verify` | `git commit/push --no-verify` — the pre-commit gate cannot be silently bypassed |
 | `unverified-guard` | `git commit` and `git push` after the last develop-phase or develop-spec run for this checkout ended NO VERIFICADA; `HARNESS_ALLOW_UNVERIFIED=1` in front of the command commits on purpose |
 | `repeat-tool-guard` | Nothing — it is advisory. After 3, 5 and 8 consecutive byte-identical tool calls (same tool, same canonical arguments) it injects an escalating reminder to re-read the last result and change approach or conclude; it never denies a call, and a human prompt resets the count |
@@ -23,6 +24,25 @@ The guards are deliberately conservative (short, high-precision pattern lists �
 
 `loop-telemetry` (`SubagentStop`, `Stop`) appends one ndjson line per agent boundary to
 `~/.claude/loop-telemetry.ndjson` for the dashboard. It blocks nothing and sends nothing.
+
+## A lighter session — `claude-min`
+
+`bin/claude-min` starts the unmodified `claude` on the same sign-in with a short prompt, four tools (Bash, Read, Edit,
+Write), no skills, MCP servers or plugins, and these guards plus the Stop gate put back. The project's CLAUDE.md or
+AGENTS.md is passed in. Any `claude` flag works.
+
+```bash
+claude-min                                   # an interactive session, light
+claude-min --review -p "implement ticket 05"  # work, an independent review, one round of fixes
+claude-min --review-only "what the change was for"  # only the review, on the change in the working tree
+```
+
+`--review` runs three steps: the work; a reviewer in a fresh context (the line-up's `defaults.reviewer`, or
+`--review-model`) that runs the check, verifies each criterion and breaks the code in a temporary copy to see whether
+the tests notice; then, when it ends `VERDICT: FIX`, the first session resumes for one round of fixes. `--output-format
+json` reports each step's cost. `--review-only` exits 0 on `VERDICT: CLEAN` and 3 on `VERDICT: FIX`; the
+`/dev-min-review` skill calls it from a normal session. Measured on six scrap-ui tickets (2026-12-17/18): 88-89 against
+the blind judge, about $2.90 per small ticket and $5.50 per large one.
 
 ## The baseline — `project-gate`, `baseline-check`, `/harness-guards:catch-up`
 

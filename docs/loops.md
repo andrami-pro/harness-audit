@@ -459,6 +459,17 @@ fails the ticket is marked blocked with its worktree as it was. Economy mode is 
 models. Proven by stub seats
 in `validate.js` and a live pilot ([2026-10-14](harness-dev/loop-runs/2026-10-14-develop-spec-pi-pilot.md)).
 
+**Light waves.** `scripts/develop-spec-min.js` works the same ticket folder in the same waves, with `claude-min
+--review` doing each ticket in place of develop-phase: one worker, one reviewer in a fresh context, one round of fixes.
+Plain processes in sequence, with no Workflow runtime, so nothing waits on a background task. Code reads the tickets,
+plans, makes the worktrees (`.claude/worktrees/<folder>-<id>`), runs the gate (`--gate`, default
+`bash .claude/verify.sh`), commits, merges and writes the Status lines. A merge conflict gets one `claude-min` run in
+the ticket's worktree; a ticket set back to `ready-for-agent` whose branch already holds its work goes straight to
+landing. `node scripts/develop-spec-min.js --tickets <folder> [--confirmed] [--max-parallel 2] [--worktree-setup "<cmd>"]
+[--gate "<cmd>"] [--model claude-opus-5-5] [--effort medium] [--base-port 5400]`. On scrap-ui tickets 06 and 07
+(2026-12-18) a blind judge scored it 88 against 76 for plain Claude sessions on the same tickets, at $5.55 per ticket
+against $3.00.
+
 **Why it is a built file.** A workflow runs another only one level deep, and the wrapper already spends that level, so
 develop-spec cannot call develop-phase. `scripts/build-workflows.js` inlines develop-phase's loop into it as a function,
 from `workflow-src/develop-spec.js`. Edit those two sources and rebuild. `validate.js` fails while the built file is stale.

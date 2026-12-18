@@ -29,6 +29,15 @@
         ]
       },
       {
+        "matcher": "Bash|Read|Edit|Write|Grep|Glob",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/secret-file-guard.js\""
+          }
+        ]
+      },
+      {
         "matcher": ".*",
         "hooks": [
           {
