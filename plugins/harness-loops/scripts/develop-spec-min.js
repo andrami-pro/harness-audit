@@ -63,8 +63,13 @@ function findClaudeMin() {
   if (process.env.CLAUDE_MIN) return process.env.CLAUDE_MIN;
   const which = spawnSync('sh', ['-c', 'command -v claude-min'], { encoding: 'utf8' });
   if (which.status === 0 && which.stdout.trim()) return which.stdout.trim();
+  // In this repository harness-guards sits next to harness-loops; in the plugin cache, under <marketplace>/<plugin>/<version>.
   const sibling = path.resolve(__dirname, '..', '..', 'harness-guards', 'bin', 'claude-min');
-  return fs.existsSync(sibling) ? sibling : null;
+  if (fs.existsSync(sibling)) return sibling;
+  const guards = path.resolve(__dirname, '..', '..', '..', 'harness-guards');
+  const versions = fs.existsSync(guards) ? fs.readdirSync(guards).filter((v) => fs.existsSync(path.join(guards, v, 'bin', 'claude-min'))) : [];
+  versions.sort((x, y) => x.localeCompare(y, undefined, { numeric: true }));
+  return versions.length ? path.join(guards, versions.pop(), 'bin', 'claude-min') : null;
 }
 
 const print = (o) => { process.stdout.write(`${JSON.stringify(o, null, 2)}\n`); return o.handoff?.status === 'complete' ? 0 : 1; };
@@ -279,4 +284,4 @@ if (require.main === module) {
   main().then((code) => process.exit(code), (e) => { log(`develop-spec-min: ${e.stack || e}`); process.exit(1); });
 }
 
-module.exports = { parseArgs };
+module.exports = { parseArgs, findClaudeMin };
