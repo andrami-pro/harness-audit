@@ -90,7 +90,7 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/project-gate.js\"",
             "timeout": 300,
-            "statusMessage": "Verifying the project…"
+            "statusMessage": "Verifying the project\u2026"
           }
         ]
       }
@@ -116,6 +116,22 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/ci-watch.js\"",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/git-sync.js\"",
+            "timeout": 25
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/git-sync.js\"",
+            "timeout": 5
           }
         ]
       }

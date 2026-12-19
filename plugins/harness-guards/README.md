@@ -38,6 +38,14 @@ What every project on the machine gets, whatever its stack:
   gets the gate green once, audits the project's prompts and checks CI. It keeps a copy of the baseline in
   `~/.claude/harness-baseline/`, and of `pi/harness-baseline.ts` in `~/.pi/agent/extensions/` when Pi is installed.
   The deny rules themselves are yours to register in `~/.claude/settings.json`; no hook edits that file.
+- catch-up also sets up the [deploy](../../docs/deploy.md): `.claude/deploy.sh`, run by CI after the gate on push to `main` only.
+
+## Never lose work — `bin/git-sync`, `/harness-guards:integrate`
+
+`git-sync install ~/code` (systemd on Linux) backs up unsaved work to a `backup/<host>/<branch>` branch of `origin` at
+each session end, every 15 minutes and at shutdown (30 s at most), without touching your branch, index or files. The
+`git-sync` hook (`SessionStart`) names the `claude/*` branches a cloud session left, and `/harness-guards:integrate`
+brings one in through a worktree, the gate and an independent review. Inert until installed: [git-sync](../../docs/git-sync.md).
 
 ## Watch them run — `/dashboard-harness`
 
@@ -63,9 +71,8 @@ What it audits, on top of the accounting that was always there:
 | **Guards & hooks** | Which guards actually fired, and which hooks merely ran |
 | **Skills & commands** | Which of your installed skills were ever invoked, and which sat on the shelf |
 
-Two properties make this a report rather than a horoscope. **A rule that finds no evidence prints
-nothing** — the count of rules that stayed silent is printed instead of a reassuring card. And **no
-card edits anything**: same contract `/session-review` has with `AGENTS.md`, for the same reason.
+**A rule that finds no evidence prints nothing** (the count of silent rules is printed instead), and **no card edits
+anything**: the contract `/session-review` has with `AGENTS.md`.
 
 ```bash
 node scripts/loop-stats.js                        # the same report, from this plugin's folder
@@ -83,11 +90,8 @@ node scripts/loop-stats.js --json [--brief]       # the aggregate; --brief drops
 The HTML report defaults to your cache, not the repository: it quotes your prompts and your denial
 reasons verbatim, and a file like that landing in `docs/` is one `git add -A` away from being public.
 
-**Reading the `est.$` column (D17):** it is list price × **measured** tokens for that run — never a
-multiplier, never a heuristic. A model absent from the price table renders `n/a` instead of a guess —
-an invented price is worse than none in a dashboard whose whole claim is that it doesn't invent numbers.
-Claude Sonnet 5 carries a dated introductory rate; a run priced during that window is footnoted
-`priced at introductory rate` rather than silently re-priced at today's rate.
+**`est.$` (D17)** is list price × **measured** tokens, never a guess: a model with no price shows `n/a`, and a run
+priced at a dated introductory rate is footnoted, not re-priced.
 
 ## Is it helping? — `harness-panel`
 
@@ -139,11 +143,7 @@ It returns **growth-edge cards**: the prompt you keep retyping (→ a skill), th
 other loops' inputs. It **proposes and never applies** — you promote, same contract the reviewer has with
 your `AGENTS.md`. Single pass; re-run it weekly.
 
-**Nothing leaves your machine.** No upload, no account, no proxy — the analysis runs where the transcripts
-already are. Your prompts are the rawest artifact you own; a dashboard is not worth trading them for.
+**Nothing leaves your machine**: the analysis runs where the transcripts are; your prompts are not worth trading.
 
-*Recorded:* a real 30-day run over 27 sessions / 165 human prompts — 5 cards, each with a verbatim quote
-and an event-deduplicated count. Two findings from that run are now rules of the command itself: prompts a
-loop writes to its own subagents are **byte-identical** to human keystrokes in the transcript (filter them
-by shape, or your top card is the harness admiring its reflection), and counts are **event** counts, not
-record counts (the same message sent twice in eight seconds is one correction).
+*Recorded:* 30 days, 27 sessions, 165 prompts, 5 cards. Two findings became rules: a loop's prompts to its subagents
+look like your keystrokes (filter them by shape), and counts are events, not records (one message sent twice is one).

@@ -1,0 +1,511 @@
+#!/usr/bin/env bash
+# git-sync — unsaved git work goes to GitHub on its own, and a cloud session's branches are announced.
+#
+#   git-sync backup   [--all | --repo DIR] [--quiet] [--dry-run] [--shutdown]
+#   git-sync incoming [--all | --repo DIR] [--notify] [--hook]
+#   git-sync status
+#   git-sync install  ROOT... [--interval MIN] [--stop-timeout SEC] [--allow-public OWNER/REPO]...
+#   git-sync uninstall
+#
+# backup: for every repository under the configured roots, the work that is not on the remote yet goes to
+# refs/heads/backup/<host>/<branch> on origin: each worktree's unpushed commits plus its staged, unstaged and new files,
+# and the unpushed commits of local branches no worktree has checked out. Your branches, index and files are never
+# touched: a snapshot is built in a temporary index, so there is at most one snapshot commit on top of your real work,
+# and each run overwrites it. A backup branch with nothing left to save is deleted. Secret-looking files, files listed in
+# ~/.claude/secret-files or .claude/secret-files, files over max_file_mb and files whose text matches a credential
+# pattern stay out of the snapshot; an unpushed commit that holds one is not pushed at all, and the log says so. A
+# public GitHub repository is skipped unless allow_public names it, and any host other than GitHub or a local path
+# unless allow_remote names it: a backup branch is as visible as its repository.
+# Backup pushes skip pre-push hooks (--no-verify): they never land on a real branch, a gate that runs a test suite every
+# fifteen minutes or at shutdown would defeat the point, and the checks above stand in for a secret-scanning hook.
+#
+# incoming: fetches origin's claude/* branches and names those with commits no local branch has.
+#
+# Nothing happens before `git-sync install` writes the config file: the hooks and the units check for it.
+set -u
+
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/git-sync"
+CONFIG="$CONFIG_DIR/config"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/git-sync"
+LOG="$STATE_DIR/log"
+HOST_ID="$(hostname -s 2>/dev/null || uname -n)"
+HOST_ID="$(printf '%s' "$HOST_ID" | tr -c 'A-Za-z0-9._-' '-')"
+SECRET_RE='sk-(ant-|proj-)?[A-Za-z0-9_-]{20,}|[sr]k_live_[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|gh[ousr]_[A-Za-z0-9]{36,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|-----BEGIN ([A-Z]+ )?PRIVATE KEY-----|xox[baprs]-[A-Za-z0-9-]{10,}'
+SECRET_NAMES='.env .env.* *.pem *.key *.p12 *.pfx *.jks *.keystore id_rsa* id_ed25519* id_ecdsa* id_dsa* credentials.json service-account*.json *-sa.json .npmrc .pypirc .netrc *.tfstate *.tfstate.* *.tfvars'
+
+ROOTS=(); ALLOW_PUBLIC=(); ALLOW_REMOTE=(); KEEP=(); STATE=""; MAX_FILE_MB=5; INTERVAL=15; STOP_TIMEOUT=30
+QUIET=0; DRY=0; SHUTDOWN=0; NOTIFY=0; HOOK=0; OFFLINE=0
+
+say() { [ "$QUIET" = 1 ] || printf '%s\n' "$*"; }
+log() {
+  mkdir -p "$STATE_DIR"
+  printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG"
+  if [ "$(wc -l <"$LOG")" -gt 2000 ]; then tail -n 1000 "$LOG" >"$LOG.tmp" && mv "$LOG.tmp" "$LOG"; fi
+  say "$*"
+}
+
+load_config() {
+  [ -f "$CONFIG" ] || return 1
+  local key val
+  while IFS='=' read -r key val; do
+    case "$key" in
+      root) ROOTS+=("${val/#\~/$HOME}") ;;
+      allow_public) ALLOW_PUBLIC+=("$val") ;;
+      allow_remote) ALLOW_REMOTE+=("$val") ;;
+      max_file_mb) MAX_FILE_MB="$val" ;;
+      interval) INTERVAL="$val" ;;
+      stop_timeout) STOP_TIMEOUT="$val" ;;
+    esac
+  done < <(grep -v '^[[:space:]]*#' "$CONFIG")
+  return 0
+}
+
+# Every main repository under the roots (worktrees are reached through them).
+repos_under_roots() {
+  local root
+  for root in "${ROOTS[@]}"; do
+    [ -d "$root" ] || continue
+    find "$root" -maxdepth 4 \( -name node_modules -o -name .cache -o -name vendor \) -prune \
+      -o -name .git -type d -print -prune 2>/dev/null | sed 's#/\.git$##'
+  done | sort -u
+}
+
+main_repo_of() { # the main worktree of the repository DIR belongs to
+  local c
+  c="$(cd "$1" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd)" || return 1
+  git -C "$c/.." rev-parse --show-toplevel 2>/dev/null || return 1
+}
+
+worktrees_of() {
+  git -C "$1" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' | while read -r w; do
+    [ -d "$w" ] && printf '%s\n' "$w"
+  done
+}
+
+# Where a remote lives: "github owner/repo", "local", or "other <host>". An SSH alias (git@github-work:owner/repo) is
+# resolved through ssh's own config, so a second GitHub account is still GitHub.
+remote_kind() {
+  local url="$1" host="" path="" rest resolved cfg=()
+  case "$url" in
+    https://*|http://*) rest="${url#*://}"; rest="${rest#*@}"; host="${rest%%/*}"; path="${rest#*/}" ;;
+    ssh://*) rest="${url#ssh://}"; rest="${rest#*@}"; host="${rest%%/*}"; host="${host%%:*}"; path="${rest#*/}" ;;
+    /*|file://*|./*|../*) echo local; return ;;
+    *@*:*) rest="${url#*@}"; host="${rest%%:*}"; path="${rest#*:}" ;;
+    *) echo "other ?"; return ;;
+  esac
+  path="${path%.git}"; path="${path%/}"
+  case "$url" in http*) ;; *)
+    if [ "$host" != github.com ] && command -v ssh >/dev/null 2>&1; then
+      [ -f "$HOME/.ssh/config" ] && cfg=(-F "$HOME/.ssh/config")
+      resolved="$(ssh -G "${cfg[@]}" "$host" 2>/dev/null | awk '$1 == "hostname" { print $2; exit }')"
+      [ "$resolved" = github.com ] && host=github.com
+    fi ;;
+  esac
+  if [ "$host" = github.com ]; then echo "github $path"; else echo "other $host"; fi
+}
+
+# 0 when the repository may be backed up to its origin. A backup branch is as visible as the repository, so a public
+# GitHub repository is refused unless allow_public names it, and a host that is neither GitHub nor a local path is
+# refused unless allow_remote names it. Visibility is cached for a day in the repository's git dir.
+may_back_up() {
+  local url="$1" common="$2" kind slug cache vis now age code a
+  kind="$(remote_kind "$url")"
+  case "$kind" in
+    local) return 0 ;;
+    other*)
+      for a in "${ALLOW_REMOTE[@]}"; do [ "$a" = "${kind#other }" ] && return 0; done
+      log "skip $url: not GitHub, so its visibility is unknown (allow_remote=${kind#other } in $CONFIG to back it up)"
+      return 1 ;;
+  esac
+  slug="${kind#github }"
+  for a in "${ALLOW_PUBLIC[@]}"; do [ "$a" = "$slug" ] && return 0; done
+  cache="$common/git-sync-visibility"; now="$(date +%s)"; vis=""
+  if [ -f "$cache" ]; then
+    read -r vis age <"$cache"
+    [ $((now - ${age:-0})) -gt 86400 ] && vis=""
+  fi
+  if [ -z "$vis" ]; then
+    if command -v gh >/dev/null 2>&1; then
+      case "$(timeout 10 gh api "repos/$slug" --jq .private 2>/dev/null)" in
+        true) vis=private ;; false) vis=public ;;
+      esac
+    fi
+    if [ -z "$vis" ] && command -v curl >/dev/null 2>&1; then
+      code="$(timeout 10 curl -s -o /dev/null -w '%{http_code}' "https://api.github.com/repos/$slug")"
+      case "$code" in 200) vis=public ;; 404) vis=private ;; esac
+    fi
+    [ -n "$vis" ] && printf '%s %s\n' "$vis" "$now" >"$cache"
+  fi
+  case "$vis" in
+    private) return 0 ;;
+    public) log "skip $slug: public repository, a backup branch would be public (allow_public=$slug in $CONFIG to back it up anyway)"; return 1 ;;
+    *) log "skip $slug: cannot tell whether it is public (no gh, no network)"; return 1 ;;
+  esac
+}
+
+# 0 when a path must stay out by its name: a nested repository, a secret-looking name, or a name listed as secret.
+# $1 = path relative to the worktree, $2 = worktree. Globbing is off in here: an unquoted pattern would otherwise expand
+# against the files of the current folder (.env.* becoming .env.example) and stop matching anything else.
+excluded_name() {
+  local -; set -f
+  local rel="$1" wt="$2" base pat entry f
+  case "$rel" in */) return 0 ;; esac # a nested repository or worktree: it has its own backup branch
+  base="${rel##*/}"
+  for pat in $SECRET_NAMES; do
+    case "$base" in $pat) [ "$base" = ".env.example" ] || [ "$base" = ".env.sample" ] || return 0 ;; esac
+  done
+  for f in "$HOME/.claude/secret-files" "$wt/.claude/secret-files"; do
+    [ -f "$f" ] || continue
+    while IFS= read -r entry; do
+      entry="${entry%%#*}"; entry="$(printf '%s' "$entry" | sed 's/[[:space:]]*$//')"
+      [ -z "$entry" ] && continue
+      case "$entry" in "$wt"/*) entry="${entry#"$wt"/}" ;; /*|'~'*) continue ;; esac
+      case "$entry" in */*) case "$rel" in $entry) return 0 ;; esac ;; *) case "$base" in $entry) return 0 ;; esac ;; esac
+    done <"$f"
+  done
+  return 1
+}
+
+# 0 when a file of the working tree must stay out: by name, by size, or because its text holds a credential.
+excluded() {
+  local rel="$1" wt="$2" size
+  excluded_name "$rel" "$wt" && return 0
+  if [ -f "$wt/$rel" ]; then
+    size="$(stat -c %s "$wt/$rel" 2>/dev/null || echo 0)"
+    [ "$size" -gt $((MAX_FILE_MB * 1024 * 1024)) ] && return 0
+    grep -qIE "$SECRET_RE" "$wt/$rel" 2>/dev/null && return 0
+  fi
+  return 1
+}
+
+# Commits are pushed as they are, so the commits of TIP that origin does not have get the same rules as the working
+# tree, file by file and commit by commit (a secret added then removed is still in the history). A merge commit is read
+# with --cc: only what the merge itself changed, not what it brings in from a parent already on origin. Prints the first
+# offending commit and path and returns 1. Our own backup branches do not count as being on origin.
+unpushed_commits_clean() {
+  local tip="$1" wt="$2" c p
+  while read -r c; do
+    while IFS= read -r -d '' p; do
+      [ "$(git cat-file -t "$c:$p" 2>/dev/null)" = blob ] || continue
+      if excluded_name "$p" "$wt" \
+        || [ "$(git cat-file -s "$c:$p")" -gt $((MAX_FILE_MB * 1024 * 1024)) ] \
+        || git cat-file -p "$c:$p" | grep -qIE "$SECRET_RE"; then
+        printf '%s %s' "$(git rev-parse --short "$c")" "$p"; return 1
+      fi
+    done < <(git diff-tree -r --cc --root --no-commit-id --name-only -z --diff-filter=AMT "$c")
+  done < <(git rev-list "$tip" --not --exclude='origin/backup/*' --remotes=origin)
+  return 0
+}
+
+on_remote() { # 0 when a commit is on a branch of origin other than our backups
+  [ -n "$(git for-each-ref --contains "$1" --format='%(refname)' refs/remotes/origin 2>/dev/null | grep -v '^refs/remotes/origin/backup/' | head -1)" ]
+}
+
+push_ref() { # $1 = worktree, $2 = src (sha, or empty to delete), $3 = ref
+  local t=20 out rc
+  [ "$SHUTDOWN" = 1 ] && t=10
+  if [ "$OFFLINE" = 1 ]; then log "  offline, not pushed: $3"; return 1; fi
+  if [ -n "$2" ]; then
+    out="$(cd "$1" && GIT_TERMINAL_PROMPT=0 timeout "$t" git push --no-verify --force --quiet origin "$2:$3" 2>&1)"; rc=$?
+  else
+    out="$(cd "$1" && GIT_TERMINAL_PROMPT=0 timeout "$t" git push --no-verify --quiet origin --delete "$3" 2>&1)"; rc=$?
+  fi
+  if [ $rc -ne 0 ]; then
+    case "$out" in *"Could not resolve"*|*"unable to access"*|*"Network is unreachable"*|*"Connection timed out"*) OFFLINE=1 ;; esac
+    [ $rc -eq 124 ] && OFFLINE=1
+    log "  push failed ($rc): $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"
+    return 1
+  fi
+  return 0
+}
+
+# Pushes SRC to REF unless the last push of REF was KEY. Marks REF as kept either way, so the cleanup leaves it.
+save_ref() { # $1 = worktree, $2 = src, $3 = ref, $4 = key, $5 = what (for the log)
+  local statef="$STATE/$(printf '%s' "$3" | sed 's#/#%#g')"
+  KEEP+=("$3")
+  [ -f "$statef" ] && [ "$(cat "$statef")" = "$4" ] && return 0
+  if [ "$DRY" = 1 ]; then say "would push $3 ($5)"; return 0; fi
+  if push_ref "$1" "$2" "$3"; then printf '%s' "$4" >"$statef"; log "pushed $3 ($5)"; fi
+}
+
+backup_worktree() {
+  local wt="$1" gitdir branch head headtree tree ref tmp idx f bad
+  cd "$wt" 2>/dev/null || return 0
+  gitdir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || return 0
+  head="$(git rev-parse -q --verify HEAD)" || { log "skip $wt: no commit yet"; return 0; }
+  branch="$(git symbolic-ref -q --short HEAD)" || branch="detached-$(git rev-parse --short HEAD)"
+  ref="refs/heads/backup/$HOST_ID/$branch"
+  if [ -d "$gitdir/rebase-merge" ] || [ -d "$gitdir/rebase-apply" ] || [ -f "$gitdir/MERGE_HEAD" ]; then
+    KEEP+=("$ref"); log "skip $wt: a rebase or merge is in progress"; return 0
+  fi
+
+  # The snapshot: a copy of the real index, plus every change and new file that is not excluded.
+  tmp="$(mktemp -d)"; idx="$tmp/index"
+  f="$(git rev-parse --git-path index)"; [ -f "$f" ] && cp "$f" "$idx"
+  {
+    printf '.\0'
+    while IFS= read -r -d '' p; do
+      if excluded "$p" "$wt"; then printf ':(exclude,literal)%s\0' "$p"; echo "$p" >>"$tmp/excluded"; fi
+    done < <(git ls-files -o --exclude-standard -z; git diff --name-only -z HEAD 2>/dev/null)
+  } >"$tmp/pathspec"
+  if ! GIT_INDEX_FILE="$idx" git add -A --pathspec-from-file="$tmp/pathspec" --pathspec-file-nul 2>>"$tmp/err"; then
+    KEEP+=("$ref"); log "skip $wt: git add failed: $(head -c 200 "$tmp/err")"; rm -rf "$tmp"; return 0
+  fi
+  # An excluded file the copied index already holds goes back to its committed version, or out if it has none.
+  if [ -s "$tmp/excluded" ]; then
+    while IFS= read -r p; do
+      if git cat-file -e "HEAD:$p" 2>/dev/null; then GIT_INDEX_FILE="$idx" git reset -q HEAD -- "$p" >/dev/null 2>&1
+      else GIT_INDEX_FILE="$idx" git rm --cached -q --ignore-unmatch -- "$p" >/dev/null 2>&1; fi
+    done <"$tmp/excluded"
+  fi
+  # A file staged in the real index but never committed is new to the remote too: same rules.
+  while IFS= read -r -d '' p; do
+    if excluded "$p" "$wt"; then GIT_INDEX_FILE="$idx" git rm --cached -q -- "$p" >/dev/null 2>&1; echo "$p" >>"$tmp/excluded"; fi
+  done < <(GIT_INDEX_FILE="$idx" git diff --cached --name-only -z --diff-filter=A HEAD)
+  tree="$(GIT_INDEX_FILE="$idx" git write-tree)" || { KEEP+=("$ref"); log "skip $wt: write-tree failed"; rm -rf "$tmp"; return 0; }
+  [ -s "$tmp/excluded" ] && log "  $wt: left out of the snapshot: $(sort -u "$tmp/excluded" | tr '\n' ' ')"
+  rm -rf "$tmp"
+
+  headtree="$(git rev-parse "$head^{tree}")"
+  if [ "$tree" = "$headtree" ] && on_remote "$head"; then return 0; fi # nothing left to save: the cleanup deletes $ref
+  if ! bad="$(unpushed_commits_clean "$head" "$wt")"; then
+    KEEP+=("$ref"); log "NOT BACKED UP $wt ($branch): unpushed commit $bad looks secret or is too big; take it out of the history"; return 0
+  fi
+  local src="$head"
+  if [ "$tree" != "$headtree" ]; then
+    local name email
+    name="$(git config user.name || echo git-sync)"; email="$(git config user.email || echo git-sync@localhost)"
+    src="$(GIT_AUTHOR_NAME="$name" GIT_AUTHOR_EMAIL="$email" GIT_COMMITTER_NAME="$name" GIT_COMMITTER_EMAIL="$email" \
+      git -c commit.gpgsign=false commit-tree "$tree" -p "$head" -m "git-sync backup of $branch on $HOST_ID, $(date '+%F %T')")" \
+      || { KEEP+=("$ref"); log "skip $wt: commit-tree failed"; return 0; }
+  fi
+  save_ref "$wt" "$src" "$ref" "$head $tree" "$([ "$tree" = "$headtree" ] && echo 'unpushed commits' || echo 'uncommitted changes'), from $wt"
+}
+
+# Every repository: the worktrees, then the local branches no worktree has checked out (unpushed commits there count
+# too), then the cleanup: a backup branch this run did not keep has nothing left to save and is deleted.
+backup_repo() {
+  local r="$1" url common b tip ref bad statef kept k
+  cd "$r" 2>/dev/null || return 0
+  url="$(git remote get-url origin 2>/dev/null)" || { log "skip $r: no origin remote"; return 0; }
+  common="$(cd "$(git rev-parse --git-common-dir)" && pwd)"
+  may_back_up "$url" "$common" || return 0
+  STATE="$common/git-sync-state"; mkdir -p "$STATE"; KEEP=()
+  local checked_out; checked_out="$(git worktree list --porcelain | sed -n 's#^branch refs/heads/##p')"
+  while read -r w; do backup_worktree "$w"; done < <(worktrees_of "$r")
+  cd "$r" || return 0
+  while read -r b tip; do
+    printf '%s\n' "$checked_out" | grep -qxF "$b" && continue
+    case "$b" in backup/*) continue ;; esac
+    on_remote "$tip" && continue
+    ref="refs/heads/backup/$HOST_ID/$b"
+    if ! bad="$(unpushed_commits_clean "$tip" "$r")"; then
+      KEEP+=("$ref"); log "NOT BACKED UP $r ($b): unpushed commit $bad looks secret or is too big; take it out of the history"; continue
+    fi
+    save_ref "$r" "$tip" "$ref" "$tip" "unpushed commits on $b, not checked out"
+  done < <(git for-each-ref refs/heads --format='%(refname:short) %(objectname)')
+  for statef in "$STATE"/*; do
+    [ -f "$statef" ] || continue
+    ref="$(basename "$statef" | sed 's#%#/#g')"; kept=0
+    for k in "${KEEP[@]}"; do [ "$k" = "$ref" ] && kept=1 && break; done
+    [ $kept = 1 ] && continue
+    if [ "$DRY" = 1 ]; then say "would delete $ref (nothing left to save)"; continue; fi
+    push_ref "$r" "" "$ref" && rm -f "$statef" && log "deleted $ref: nothing left to save"
+  done
+}
+
+cmd_backup() {
+  local scope=all dir="" r
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --all) scope=all ;; --repo) scope=repo; dir="$2"; shift ;;
+      --quiet) QUIET=1 ;; --dry-run) DRY=1 ;; --shutdown) SHUTDOWN=1 ;;
+      *) echo "git-sync backup: unknown option $1" >&2; return 2 ;;
+    esac
+    shift
+  done
+  load_config || return 0
+  mkdir -p "$STATE_DIR"
+  exec 9>"$STATE_DIR/lock"
+  flock -w 20 9 || { log "another git-sync is running; skipped"; return 0; }
+  # Process substitution, not pipes: OFFLINE must survive from one repository to the next.
+  if [ "$scope" = repo ]; then
+    r="$(main_repo_of "$dir")" && backup_repo "$r"
+  else
+    while read -r r; do
+      backup_repo "$r"
+      [ "$OFFLINE" = 1 ] && break
+    done < <(repos_under_roots)
+  fi
+  return 0
+}
+
+cmd_incoming() {
+  local scope=all dir="" r ref n subj since lines="" seen
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --all) scope=all ;; --repo) scope=repo; dir="$2"; shift ;;
+      --notify) NOTIFY=1 ;; --hook) HOOK=1 ;;
+      *) echo "git-sync incoming: unknown option $1" >&2; return 2 ;;
+    esac
+    shift
+  done
+  load_config || return 0
+  since=$(( $(date +%s) - 30 * 86400 ))
+  seen="$STATE_DIR/announced"; mkdir -p "$STATE_DIR"; touch "$seen"
+  { if [ "$scope" = repo ]; then
+      main_repo_of "$dir"
+    else repos_under_roots; fi; } | while read -r r; do
+    git -C "$r" remote get-url origin >/dev/null 2>&1 || continue
+    timeout 15 git -C "$r" fetch -q --no-tags --prune origin '+refs/heads/claude/*:refs/remotes/origin/claude/*' 2>/dev/null || continue
+    git -C "$r" for-each-ref refs/remotes/origin/claude --format='%(refname:short) %(objectname) %(committerdate:unix)' |
+    while read -r ref sha when; do
+      [ "$when" -lt "$since" ] && continue
+      n="$(git -C "$r" rev-list --count "$ref" --not --branches 2>/dev/null)"
+      [ "${n:-0}" -gt 0 ] || continue
+      subj="$(git -C "$r" log -1 --format=%s "$ref")"
+      printf '%s\t%s\t%s\t%s\t%s\n' "$(basename "$r")" "$ref" "$n" "$subj" "$sha"
+    done
+  done >"$STATE_DIR/incoming.tsv"
+  [ -s "$STATE_DIR/incoming.tsv" ] || return 0
+  if [ "$HOOK" = 1 ]; then
+    echo "git-sync: a cloud session left work this checkout does not have yet:"
+    while IFS=$'\t' read -r repo ref n subj sha; do echo "- $ref ($n commit(s)): $subj"; done <"$STATE_DIR/incoming.tsv"
+    echo "Tell the operator in one line. To bring a branch in, they can ask for /harness-guards:integrate <branch>; never merge it unasked."
+    return 0
+  fi
+  while IFS=$'\t' read -r repo ref n subj sha; do
+    lines="$lines$repo: $ref ($n commit(s)): $subj"$'\n'
+    if [ "$NOTIFY" = 1 ] && ! grep -qx "$sha" "$seen"; then
+      command -v notify-send >/dev/null 2>&1 && notify-send "git-sync · $repo" "$ref — $n commit(s): $subj" 2>/dev/null
+      echo "$sha" >>"$seen"
+    fi
+  done <"$STATE_DIR/incoming.tsv"
+  [ "$NOTIFY" = 1 ] || printf '%s' "$lines"
+  return 0
+}
+
+cmd_status() {
+  load_config || { echo "git-sync is not installed: git-sync install ROOT..."; return 0; }
+  echo "roots: ${ROOTS[*]}   host: $HOST_ID   every ${INTERVAL} min, ${STOP_TIMEOUT}s at shutdown"
+  if command -v systemctl >/dev/null 2>&1; then
+    echo "timer: $(systemctl --user is-active git-sync-periodic.timer 2>/dev/null)   shutdown unit: $(systemctl --user is-active git-sync.service 2>/dev/null)"
+  fi
+  DRY=1; echo "--- what the next run would do"
+  while read -r r; do backup_repo "$r"; done < <(repos_under_roots)
+  echo "--- last log lines"; tail -n 10 "$LOG" 2>/dev/null
+}
+
+# Workflows that a backup push would start, and Vercel projects that would build a preview of it. deploy-detect (next
+# to this script in the plugin) reads the on: blocks properly; without node, a cruder grep.
+warn_triggers() {
+  local r f dd
+  dd="$(dirname "$(readlink -f "$0")")/../baseline/deploy-detect.js"
+  while read -r r; do
+    if [ -f "$dd" ] && command -v node >/dev/null 2>&1; then
+      node "$dd" "$r" | sed -n "s#^! #  ! $(basename "$r"): #p"
+      continue
+    fi
+    for f in "$r"/.github/workflows/*.yml "$r"/.github/workflows/*.yaml; do
+      [ -f "$f" ] || continue
+      if grep -Eq '^[[:space:]]*push:?' "$f" && ! grep -Eq 'branches(-ignore)?:' "$f"; then
+        echo "  ! $f may run on every push: a backup push would start it (add branches: [main])"
+      fi
+    done
+  done < <(repos_under_roots)
+}
+
+cmd_install() {
+  local roots=() allow=() interval=15 stop=30 self bin units
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --interval) interval="$2"; shift ;; --stop-timeout) stop="$2"; shift ;;
+      --allow-public) allow+=("$2"); shift ;;
+      -*) echo "git-sync install: unknown option $1" >&2; return 2 ;;
+      *) roots+=("$(cd "$1" 2>/dev/null && pwd || echo "$1")") ;;
+    esac
+    shift
+  done
+  [ ${#roots[@]} -gt 0 ] || { echo "usage: git-sync install ROOT... [--interval MIN] [--stop-timeout SEC] [--allow-public OWNER/REPO]" >&2; return 2; }
+  command -v flock >/dev/null 2>&1 || { echo "git-sync needs flock (util-linux)" >&2; return 1; }
+  git --version | awk '{ split($3, v, "."); exit !(v[1] > 2 || (v[1] == 2 && v[2] >= 26)) }' || { echo "git-sync needs git 2.26 or later" >&2; return 1; }
+  mkdir -p "$CONFIG_DIR" "$STATE_DIR"
+  {
+    echo "# git-sync — written by git-sync install; edit freely"
+    for r in "${roots[@]}"; do echo "root=$r"; done
+    for a in "${allow[@]}"; do echo "allow_public=$a"; done
+    echo "max_file_mb=5"; echo "interval=$interval"; echo "stop_timeout=$stop"
+  } >"$CONFIG"
+  self="$(readlink -f "$0")"; bin="$HOME/.local/bin/git-sync"
+  mkdir -p "$HOME/.local/bin"; cp "$self" "$bin.tmp.$$" && chmod +x "$bin.tmp.$$" && mv -f "$bin.tmp.$$" "$bin"
+  echo "config: $CONFIG"; echo "binary: $bin (the plugin's SessionStart hook keeps it up to date)"
+  if ! command -v systemctl >/dev/null 2>&1 || ! systemctl --user show-environment >/dev/null 2>&1; then
+    echo "No systemd user manager here: run '$bin backup --all --quiet' from cron, and at logout. Session ends still back up."
+    return 0
+  fi
+  units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"; mkdir -p "$units"
+  cat >"$units/git-sync.service" <<EOF
+[Unit]
+Description=git-sync: back up unsaved git work before shutdown or logout
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment="PATH=$PATH"
+ExecStart=/bin/true
+ExecStop=$bin backup --all --quiet --shutdown
+TimeoutStopSec=$stop
+
+[Install]
+WantedBy=default.target
+EOF
+  cat >"$units/git-sync-periodic.service" <<EOF
+[Unit]
+Description=git-sync: back up unsaved git work and announce cloud branches
+
+[Service]
+Type=oneshot
+Environment="PATH=$PATH"
+ExecStart=-$bin backup --all --quiet
+ExecStart=-$bin incoming --all --notify
+EOF
+  cat >"$units/git-sync-periodic.timer" <<EOF
+[Unit]
+Description=git-sync every $interval minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=${interval}min
+
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl --user daemon-reload
+  systemctl --user enable --now git-sync.service git-sync-periodic.timer
+  echo "Running one backup now, the way the timer will (systemd environment, no terminal):"
+  systemctl --user start git-sync-periodic.service; sleep 1
+  tail -n 15 "$LOG" 2>/dev/null | sed 's/^/  /'
+  echo "If a push failed above for lack of credentials, the timer cannot push either: use an HTTPS remote with"
+  echo "'gh auth setup-git', or an SSH key without passphrase prompts for this machine."
+  local w; w="$(warn_triggers)"; [ -n "$w" ] && { echo "Before the first backup push reaches GitHub, look at these:"; echo "$w"; }
+  echo "Check it any time: git-sync status"
+}
+
+cmd_uninstall() {
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user disable --now git-sync-periodic.timer git-sync.service 2>/dev/null
+    rm -f "${XDG_CONFIG_HOME:-$HOME/.config}"/systemd/user/git-sync{.service,-periodic.service,-periodic.timer}
+    systemctl --user daemon-reload 2>/dev/null
+  fi
+  rm -f "$CONFIG" "$HOME/.local/bin/git-sync"
+  echo "git-sync removed. The backup/* branches already on GitHub stay; delete them there if you want."
+}
+
+case "${1:-}" in
+  backup) shift; cmd_backup "$@" ;;
+  incoming) shift; cmd_incoming "$@" ;;
+  status) shift; cmd_status "$@" ;;
+  install) shift; cmd_install "$@" ;;
+  uninstall) shift; cmd_uninstall "$@" ;;
+  *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

@@ -42,6 +42,8 @@ Le pides una funcionalidad a tu agente. La construye mal. Se disculpa, la rehace
 
 Una corrida que los revisores aprueban pero cuyo preflight se saltó una prueba termina **NO VERIFICADA** y no hace commit, y `unverified-guard` impide hacer ese commit a mano. Cada bucle, su condición de parada y la corrida que lo respalda: [docs/loops.md](docs/loops.md) (en inglés).
 
+**Un camino más ligero.** `claude-min` arranca Claude Code con un prompt corto, cuatro herramientas y las guardias. `--review` añade un revisor en un contexto limpio y una ronda de correcciones, `--review-only` corre solo ese revisor sobre el cambio de tu árbol, y `develop-spec-min.js` trabaja con él una carpeta de tickets en oleadas, sin el motor de Workflows: [docs/claude-min.md](docs/claude-min.md) (en inglés).
+
 ## El panel semanal
 
 `harness-panel` lee los transcripts de Claude Code, el registro de la puerta y el de CI en tu máquina, y escribe una página. Cuenta, no gasta tokens y no hace ninguna petición de red. Una vez por semana `weekly-review` la regenera y te invita a abrirla.
@@ -95,7 +97,7 @@ Cada fila tiene al menos una corrida registrada. Oleadas, informes, evaluaciones
 | `unverified-guard` | `git commit` y `git push` cuando la última corrida de develop-phase o develop-spec de este checkout terminó NO VERIFICADA; `HARNESS_ALLOW_UNVERIFIED=1` delante del comando lo hace a propósito |
 | `repeat-tool-guard` | Nada, solo avisa. Tras 3, 5 y 8 llamadas idénticas seguidas recuerda al modelo releer el último resultado y cambiar de enfoque; un prompt humano reinicia la cuenta |
 
-Nueve hooks más (seis con `harness-guards`, tres con `harness-loops`). Solo `project-gate` puede retener un turno; el resto no bloquea nada:
+Diez hooks más (siete con `harness-guards`, tres con `harness-loops`). Solo `project-gate` puede retener un turno; el resto no bloquea nada:
 
 | Hook | Evento | Qué hace |
 |---|---|---|
@@ -105,9 +107,12 @@ Nueve hooks más (seis con `harness-guards`, tres con `harness-loops`). Solo `pr
 | `project-gate` | `Stop` | Ejecuta la puerta del proyecto (`.claude/verify.sh`, si no el script `preflight`) cuando el árbol cambió. En rojo devuelve al agente, una vez por respuesta, solo donde la puerta estuvo en verde antes |
 | `baseline-check` | `SessionStart` | Avisa cuando la base del arnés del proyecto está atrasada y ofrece `/harness-guards:catch-up` |
 | `ci-watch` | `SessionStart`, `PostToolUse` | Lee `gh run list` de `main` del repo de `origin` y dice una línea cuando está en rojo; registra cada corrida en `~/.claude/ci-log.ndjson`. Sin `gh`, no dice nada |
+| `git-sync` | `SessionStart`, `SessionEnd` | **Inactivo hasta `git-sync install`.** Desde entonces tu trabajo sin subir va a una rama `backup/<host>/<rama>` en GitHub al cerrar cada sesión, cada 15 minutos y al apagar, sin tocar tu rama; los secretos y los repos públicos quedan fuera. Al abrir una sesión nombra las ramas `claude/*` que dejó una sesión en la nube; `/harness-guards:integrate` trae una: [docs/git-sync.md](docs/git-sync.md) (en inglés) |
 | `prompt-router` | `UserPromptSubmit` | **Apagado sin clave de TypeSafe.** Sugiere qué skill y qué nivel de subagente encajan con el prompt, en una línea. Envía los primeros 1500 caracteres del prompt |
 | `jev-nudge` | `SessionStart` | Sin clave, avisa una vez al día de que Jev está apagado. Con clave, callado |
 | `sync-workflows` | `SessionStart` | Mantiene una copia del bucle global `develop-phase` en `~/.claude/harness/` y en `.claude/harness/` (ignorado por git) de cada proyecto con wrapper |
+
+`/harness-guards:catch-up` también configura el despliegue: `.claude/deploy.sh`, que el CI ejecuta tras la puerta y solo en push a `main`, esté el proyecto en Cloudflare, Vercel, Netlify, Fly o un servidor tuyo: [docs/deploy.md](docs/deploy.md) (en inglés).
 
 ### Pi: todos los bucles, las oleadas y el enrutado de misiones
 
@@ -133,11 +138,12 @@ Lo que pierde cada port está en [docs/compatibility.md](docs/compatibility.md).
 
 - **A/B de revisores:** sonnet y fable como revisores atraparon 24 de 24 bugs en 15 diffs etiquetados, sin ninguna falsa alarma. Los diffs son cortos; una diferencia quizá solo aparezca en cambios grandes.
 - **Verificador contra autocrítica:** el andamio está publicado ([benchmarks/](benchmarks/README.md)); el 62 % → 89 % que tanto se cita sigue siendo orientativo hasta que exista una corrida con K ≥ 30.
+- **claude-min frente al bucle completo:** en seis tickets de un proyecto, un juez ciego le dio 88-89 a `claude-min --review`, frente a 82 de develop-phase en tickets pequeños y 76 de Claude sin arnés en los grandes. Unos 2,90 $ por ticket pequeño y 5,50 $ por uno grande, donde Claude sin arnés costó 3,00 $. Seis tickets son una señal, no un benchmark.
 - **El panel** dice qué hizo el arnés y cómo trabajaste. No compara contra una sesión sin arnés.
 
 ## Para leer más
 
-[docs/whats-new.md](docs/whats-new.md) · [docs/loops.md](docs/loops.md) · [docs/overview.md](docs/overview.md) · [WHITEPAPER.md](WHITEPAPER.md) · artículos en [español](https://andrami.pro/blog/auditoria-de-arnes-ia) y [francés](https://andrami.pro/fr/blog/audit-harnais-ia)
+[docs/whats-new.md](docs/whats-new.md) · [docs/loops.md](docs/loops.md) · [docs/claude-min.md](docs/claude-min.md) · [docs/overview.md](docs/overview.md) · [WHITEPAPER.md](WHITEPAPER.md) · artículos en [español](https://andrami.pro/blog/auditoria-de-arnes-ia) y [francés](https://andrami.pro/fr/blog/audit-harnais-ia)
 
 Issues y PR bienvenidos, sobre todo una corrida independiente del benchmark del verificador. Las imágenes del README se regeneran con `node scripts/readme-figures.js`.
 Por **Andrés Ramírez · andrami**, https://andrami.pro · [Licencia MIT](LICENSE).

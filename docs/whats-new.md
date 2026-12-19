@@ -4,6 +4,20 @@ Every change to the harness that an operator can notice, newest first. Each entr
 not how it is built. Minor internal fixes live in the commits; they make the list only when they
 change behavior.
 
+## 2026-12-19 · Unsaved work reaches GitHub on its own, and every project deploys from main (guards 1.11.0, baseline 2026.12.19)
+
+- **`git-sync`** backs up the work that is only on your computer (unpushed commits, uncommitted changes, new files) to
+  a `backup/<host>/<branch>` branch, at each session end, every 15 minutes and at shutdown (30 s at most). Your branch,
+  index and files are never touched; secrets, big files and public repositories stay out. Inert until
+  `git-sync install`. See [git-sync.md](git-sync.md).
+- **Cloud branches are announced.** At session start the `git-sync` hook names the `claude/*` branches a cloud session
+  left, and never merges them. **`/harness-guards:integrate`** brings one in: worktree, gate, `claude-min
+  --review-only`, then a fast-forward.
+- **Deploy on push to `main`, any host.** catch-up step 5 gives each project a `.claude/deploy.sh`, run by CI after the
+  gate on push to `main` only; `deploy-detect.js` finds Cloudflare, Vercel, Netlify, Fly or a server, the secrets, and
+  what would build a backup branch. The baseline moves to 2026.12.19, so every project hears of it. See
+  [deploy.md](deploy.md).
+
 ## 2026-12-18 · claude-min, an independent reviewer and light waves (guards 1.10.0, loops 1.13.0)
 
 - **`claude-min`** starts Claude Code light: a short prompt, four tools, the guards. `--review` adds a reviewer in a

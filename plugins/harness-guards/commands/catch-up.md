@@ -1,5 +1,5 @@
 ---
-description: Brings this project's harness up to the common baseline every project on this machine shares — committed deny rules, a green verification gate the Stop hook can run, a prompt audit of the project's agent config, and CI that runs the same gate. Offer it when the session-start notice says the project is behind; run it only when the operator asks.
+description: Brings this project's harness up to the common baseline every project on this machine shares — committed deny rules, a green verification gate the Stop hook can run, a prompt audit of the project's agent config, CI that runs the same gate, and a deploy that runs on push to main after it. Offer it when the session-start notice says the project is behind; run it only when the operator asks.
 argument-hint: "(no arguments)"
 ---
 
@@ -40,6 +40,27 @@ Work through what the repository needs, in this order, and skip what is already 
      so the gate runs in a fresh worktree.
    Propose the workflow; do not push it.
 
-5. **Stamp.** When 1 and 2 are done (or the operator chose to leave them pending), and step 4's workflow is proposed or declined, write the version from `~/.claude/harness-baseline/VERSION` into `.claude/harness-baseline`. End with a short list: what was done, what is pending and why.
+5. **Deploy: on push to `main`, after the gate, whatever the host.** Run
+   `node ~/.claude/harness-baseline/deploy-detect.js` in the repository and read what it found.
+   - A project that does not deploy (a library, a plugin, a CLI published by hand): say so, write nothing, go to 6.
+   - **One deploy script.** `.claude/deploy.sh` is the only way the project deploys, as `.claude/verify.sh` is the only
+     gate. A `deploy` script already in `package.json` is the project's own word and goes in it; otherwise the command
+     deploy-detect names. Several targets: ask which one is production. A server of the operator's (the VPS, a
+     client's server) runs the project's own steps, such as `docker compose up -d --build`, on that server.
+   - **One deploy job, in step 4's workflow**: `needs:` the gate job, `if: github.event_name == 'push' && github.ref ==
+     'refs/heads/main'`, a `concurrency` group that never cancels a deploy in progress, and it runs `.claude/deploy.sh`.
+     It runs on the VPS runner; a target server with its own runner gets `runs-on: [self-hosted, <its label>]`, so no
+     SSH key goes into GitHub. A red gate never deploys, and no other branch ever does.
+   - **Secrets.** Name each one deploy-detect lists and tell the operator to add it (`gh secret set NAME -R
+     owner/repo`, which prompts for the value). Never read, print or write a secret value yourself.
+   - **One deploy path.** If a native integration (Vercel Git, Cloudflare Workers Builds, Netlify) also deploys `main`,
+     ask the operator which one stays: both is a double deploy. If the native one stays there is no deploy job, but it
+     must not build `backup/*` or `claude/*`: for Vercel, `"git": { "deploymentEnabled": { "backup/**": false,
+     "claude/**": false } }` in `vercel.json`; for the others, the dashboard setting deploy-detect names.
+   - Fix or name every hazard deploy-detect prints: a workflow that runs on every push also runs on every push of a
+     `git-sync` backup branch.
+   Propose the script and the job; do not push them, and never deploy to try them.
+
+6. **Stamp.** When 1 and 2 are done (or the operator chose to leave them pending), and the workflow of steps 4 and 5 is proposed or declined, write the version from `~/.claude/harness-baseline/VERSION` into `.claude/harness-baseline`. End with a short list: what was done, what is pending and why.
 
 Do not commit or push unless the operator asks.
