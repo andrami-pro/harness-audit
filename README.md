@@ -60,7 +60,7 @@ A run that the reviewers approve but whose preflight skipped a check ends **NO V
 |---|---|
 | `harness-audit` | Audit a repo against four pillars, write an **executable rubric** (every row a command) and a stack-tailored plan; the model line-up tools |
 | `harness-loops` | The six loops, the critic and scorer agents, `develop-phase` for one feature, `develop-spec` for a folder of tickets, the Pi mission router |
-| `harness-guards` | Guards on every session, the project gate, CI watch, telemetry, `harness-panel`, `/session-review` |
+| `harness-guards` | Guards on every session, the project gate, CI watch, telemetry, `harness-panel`, `/session-review`, `/review-only` |
 
 ## The six loops
 

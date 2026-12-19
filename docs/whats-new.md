@@ -4,6 +4,13 @@ Every change to the harness that an operator can notice, newest first. Each entr
 not how it is built. Minor internal fixes live in the commits; they make the list only when they
 change behavior.
 
+## 2026-12-19 · `/review-only` (guards 1.11.0)
+
+- **`/review-only`** runs `claude-min --review-only` from a normal session, Claude Code on the phone included: a
+  reviewer in a fresh context checks the change in the working tree and the command reports its verdict without
+  fixing anything. In this repository it is also under `.claude/commands/`, so cloud sessions have it without the
+  plugin.
+
 ## 2026-12-19 · Unsaved work reaches GitHub on its own, and every project deploys from main (guards 1.11.0, baseline 2026.12.19)
 
 - **`git-sync`** backs up the work that is only on your computer (unpushed commits, uncommitted changes, new files) to

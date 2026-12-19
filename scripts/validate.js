@@ -100,7 +100,7 @@ const SPLIT = {
   },
   'harness-guards': {
     skills: [],
-    commands: ['catch-up', 'dashboard-harness', 'integrate', 'session-review'],
+    commands: ['catch-up', 'dashboard-harness', 'integrate', 'review-only', 'session-review'],
     agents: [],
     hooks: ['baseline-check', 'block-no-verify', 'ci-watch', 'destructive-guard', 'git-sync', 'loop-telemetry', 'project-gate', 'quota-watch', 'repeat-tool-guard', 'secret-file-guard', 'secret-scan', 'unverified-guard', 'weekly-review'],
   },
@@ -244,7 +244,7 @@ check('each plugin is self-contained: copied alone, every path it names resolves
     }
   });
   const totals = Object.entries(union).map(([k, v]) => `${v.length} ${k}`).join(', ');
-  if (totals !== '1 skills, 8 commands, 7 agents, 16 hooks') throw new Error(`the three plugins ship ${totals}; expected 1 skills, 8 commands, 7 agents, 16 hooks (2.9.0's 6 commands and 7 hooks, sync-workflows, weekly-review, quota-watch, the baseline: catch-up, baseline-check, project-gate, ci-watch and unverified-guard, secret-file-guard, and git-sync with integrate)`);
+  if (totals !== '1 skills, 9 commands, 7 agents, 16 hooks') throw new Error(`the three plugins ship ${totals}; expected 1 skills, 9 commands, 7 agents, 16 hooks (2.9.0's 6 commands and 7 hooks, sync-workflows, weekly-review, quota-watch, the baseline: catch-up, baseline-check, project-gate, ci-watch and unverified-guard, secret-file-guard, git-sync with integrate, and /review-only)`);
   return `${lines.join(' · ')} — union ${totals}`;
 });
 
@@ -493,12 +493,12 @@ check('project-gate blocks a regression once per reply and only where the gate w
 // Negative controls (2026-07-12, both reverted): argument-hint stripped from commands/iterate.md —
 // exit 1, "commands/iterate.md frontmatter missing argument-hint"; an extra command copied in —
 // exit 1, "commands/*.md = 7, expected exactly 6" (2026-09-06, reverted).
-// 2026-12-19 raises it from 7 to 8 for integrate: git-sync announces the branches a cloud session left, and bringing
+// 2026-12-19 raises it from 7 to 9 for integrate and /review-only: git-sync announces the branches a cloud session left, and bringing
 // one in is the step where a merge goes wrong silently (a branch cut from a stale base, a clean merge of two edits
 // that contradict each other). A command fixes the order: worktree, gate, independent review, then fast-forward.
-check('exactly 8 commands — 5 loops, 1 observer, the baseline catch-up and integrate — each with description + argument-hint', () => {
+check('exactly 9 commands — 5 loops, 1 observer, the baseline catch-up, integrate and /review-only — each with description + argument-hint', () => {
   const files = commandsMd();
-  if (files.length !== 8) throw new Error(`commands/*.md = ${files.length}, expected exactly 8`);
+  if (files.length !== 9) throw new Error(`commands/*.md = ${files.length}, expected exactly 9`);
   for (const rel of files) {
     hasFrontmatterField(rel, 'description');
     hasFrontmatterField(rel, 'argument-hint');

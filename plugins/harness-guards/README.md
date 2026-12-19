@@ -15,7 +15,7 @@ folder.
 |---|---|
 | `destructive-guard` | `rm -rf` against root/home, `git checkout --force`, `git clean -fdx`, `git reset --hard origin/*`, writes to block devices |
 | `secret-scan` | Writing files that contain credential patterns (`sk-…`, `ghp_…`, `AKIA…`, PEM private keys, Slack tokens) |
-| `secret-file-guard` | Any Bash, Read, Edit, Write, Grep or Glob call that names a file listed as secret, one entry per line (name, path or glob) in `~/.claude/secret-files` or the project's `.claude/secret-files`; it reads the call's text, so a name built at run time gets through. A light session with an independent reviewer: [`claude-min`](../../docs/claude-min.md) |
+| `secret-file-guard` | Any Bash, Read, Edit, Write, Grep or Glob call that names a file listed as secret, one entry per line (name, path or glob) in `~/.claude/secret-files` or the project's `.claude/secret-files`; it reads the call's text, so a name built at run time gets through. A light session with an independent reviewer: [`claude-min`](../../docs/claude-min.md); `/review-only` runs that reviewer from any session |
 | `block-no-verify` | `git commit/push --no-verify` — the pre-commit gate cannot be silently bypassed |
 | `unverified-guard` | `git commit` and `git push` after the last develop-phase or develop-spec run for this checkout ended NO VERIFICADA; `HARNESS_ALLOW_UNVERIFIED=1` in front of the command commits on purpose |
 | `repeat-tool-guard` | Nothing — it is advisory. After 3, 5 and 8 consecutive byte-identical tool calls (same tool, same canonical arguments) it injects an escalating reminder to re-read the last result and change approach or conclude; it never denies a call, and a human prompt resets the count |
