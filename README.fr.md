@@ -42,6 +42,8 @@ Vous demandez une fonctionnalité à votre agent. Il la construit de travers. Il
 
 Un passage que les relecteurs approuvent mais dont le preflight a sauté une vérification se termine **NO VERIFICADA** et ne commite rien, et `unverified-guard` refuse de commiter ce travail à la main. Chaque boucle, sa condition d'arrêt et le passage qui l'appuie : [docs/loops.md](docs/loops.md) (en anglais).
 
+**Un chemin plus léger.** `claude-min` lance Claude Code avec un prompt court, quatre outils et les gardes. `--review` ajoute un relecteur dans un contexte neuf et un tour de corrections, `--review-only` lance ce relecteur seul sur le changement de votre arbre, et `develop-spec-min.js` traite avec lui un dossier de tickets en vagues, sans le moteur de Workflows : [docs/claude-min.md](docs/claude-min.md) (en anglais).
+
 ## Le tableau de bord hebdomadaire
 
 `harness-panel` lit les transcriptions de Claude Code, le journal de la porte et celui de la CI sur votre machine, et écrit une page. Il compte, ne coûte aucun token et ne fait aucune requête réseau. Une fois par semaine, `weekly-review` la régénère et vous invite à l'ouvrir.
@@ -133,11 +135,12 @@ Ce que perd chaque portage est listé dans [docs/compatibility.md](docs/compatib
 
 - **A/B des relecteurs :** sonnet et fable en relecteurs ont trouvé 24 bugs sur 24 dans 15 diffs étiquetés, sans fausse alerte. Les diffs sont courts ; une différence n'apparaîtra peut-être que sur de gros changements.
 - **Vérificateur contre autocritique :** l'échafaudage est publié ([benchmarks/](benchmarks/README.md)) ; le 62 % → 89 % souvent cité reste indicatif tant qu'un passage à K ≥ 30 n'existe pas.
+- **claude-min face à la boucle complète :** sur six tickets d'un projet, un juge à l'aveugle a donné 88-89 à `claude-min --review`, contre 82 pour develop-phase sur les petits tickets et 76 pour Claude sans harnais sur les grands. Environ 2,90 $ par petit ticket et 5,50 $ par grand, là où Claude sans harnais a coûté 3,00 $. Six tickets sont un signal, pas un benchmark.
 - **Le tableau de bord** dit ce que le harnais a fait et comment vous avez travaillé. Il ne compare pas avec une session sans harnais.
 
 ## Pour aller plus loin
 
-[docs/whats-new.md](docs/whats-new.md) · [docs/loops.md](docs/loops.md) · [docs/overview.md](docs/overview.md) · [WHITEPAPER.md](WHITEPAPER.md) · articles en [espagnol](https://andrami.pro/blog/auditoria-de-arnes-ia) et en [français](https://andrami.pro/fr/blog/audit-harnais-ia)
+[docs/whats-new.md](docs/whats-new.md) · [docs/loops.md](docs/loops.md) · [docs/claude-min.md](docs/claude-min.md) · [docs/overview.md](docs/overview.md) · [WHITEPAPER.md](WHITEPAPER.md) · articles en [espagnol](https://andrami.pro/blog/auditoria-de-arnes-ia) et en [français](https://andrami.pro/fr/blog/audit-harnais-ia)
 
 Issues et PR bienvenues, surtout un passage indépendant du benchmark du vérificateur. Les images du README se régénèrent avec `node scripts/readme-figures.js`.
 Par **Andrés Ramírez · andrami**, https://andrami.pro · [Licence MIT](LICENSE).

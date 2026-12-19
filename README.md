@@ -42,6 +42,8 @@ You ask your agent for a feature. It builds it, wrong. It apologizes and rebuild
 
 A run that the reviewers approve but whose preflight skipped a check ends **NO VERIFICADA** and commits nothing, and `unverified-guard` refuses a hand commit of that work. Every loop, its stop condition and the run that backs it: [docs/loops.md](docs/loops.md).
 
+**A lighter path.** `claude-min` starts Claude Code with a short prompt, four tools and the guards. `--review` adds a reviewer in a fresh context and one round of fixes, `--review-only` runs that reviewer alone on the change in your tree, and `develop-spec-min.js` works a ticket folder in waves with it, without the Workflow runtime: [docs/claude-min.md](docs/claude-min.md).
+
 ## The weekly panel
 
 `harness-panel` reads the Claude Code transcripts, the gate log and the CI log on your machine, and writes one page. It counts, costs zero tokens and makes no network request. Once a week `weekly-review` rebuilds it and invites you to open it.
@@ -133,11 +135,12 @@ What each port loses is listed in [docs/compatibility.md](docs/compatibility.md)
 
 - **Reviewer A/B:** sonnet and fable as reviewers caught 24 of 24 bugs on 15 labelled diffs, with no false alarm. The diffs are short; a difference may only show on large changes.
 - **Verifier against self-critique:** the scaffold is published ([benchmarks/](benchmarks/README.md)); the often-cited 62% → 89% stays directional until a run at K ≥ 30 exists.
+- **claude-min against the full loop:** on six tickets of one project, a blind judge gave `claude-min --review` 88-89, against 82 for develop-phase on small tickets and 76 for plain Claude on large ones. About $2.90 per small ticket and $5.50 per large one, where plain Claude cost $3.00. Six tickets is a signal, not a benchmark.
 - **The panel** says what the harness did and how you worked. It does not compare against a session without the harness.
 
 ## Read more
 
-[docs/whats-new.md](docs/whats-new.md) · [docs/loops.md](docs/loops.md) · [docs/overview.md](docs/overview.md) · [docs/lineup-advisor.md](docs/lineup-advisor.md) · [WHITEPAPER.md](WHITEPAPER.md) · articles in [Spanish](https://andrami.pro/blog/auditoria-de-arnes-ia) and [French](https://andrami.pro/fr/blog/audit-harnais-ia)
+[docs/whats-new.md](docs/whats-new.md) · [docs/loops.md](docs/loops.md) · [docs/claude-min.md](docs/claude-min.md) · [docs/overview.md](docs/overview.md) · [docs/lineup-advisor.md](docs/lineup-advisor.md) · [WHITEPAPER.md](WHITEPAPER.md) · articles in [Spanish](https://andrami.pro/blog/auditoria-de-arnes-ia) and [French](https://andrami.pro/fr/blog/audit-harnais-ia)
 
 Issues and PRs welcome, above all an independent run of the verifier benchmark. The README pictures are rebuilt with `node scripts/readme-figures.js`.
 By **Andrés Ramírez · andrami**, https://andrami.pro · [MIT License](LICENSE).
