@@ -124,8 +124,9 @@ function detect() {
     const why = pushRunsOnEveryBranch(text);
     if (why) hazards.push(`${rel} ${why}: a backup/* or claude/* push starts it (limit push to branches: [main])`);
   }
-  const enabled = (() => { try { return JSON.parse(read('vercel.json') || '{}').git?.deploymentEnabled || {}; } catch { return {}; } })();
-  if (vercel.length && !(enabled['backup/**'] === false && enabled['claude/**'] === false)) {
+  // deploymentEnabled: false turns off Git builds of every branch (CI deploys instead): stricter than the per-branch form.
+  const enabled = (() => { try { return JSON.parse(read('vercel.json') || '{}').git?.deploymentEnabled ?? {}; } catch { return {}; } })();
+  if (vercel.length && enabled !== false && !(enabled['backup/**'] === false && enabled['claude/**'] === false)) {
     hazards.push('vercel.json does not stop previews of backup/** and claude/**: add "git": { "deploymentEnabled": { "backup/**": false, "claude/**": false } }');
   }
   // A dashboard integration cannot be seen from the files: name the setting once per host that has one.

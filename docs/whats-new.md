@@ -4,6 +4,11 @@ Every change to the harness that an operator can notice, newest first. Each entr
 not how it is built. Minor internal fixes live in the commits; they make the list only when they
 change behavior.
 
+## 2026-12-19 · git-sync can leave a repository out (guards 1.12.0)
+
+- **`exclude=PATH`** in the git-sync config keeps a repository, and its worktrees, out of every backup. For a
+  repository whose host would build each backup branch until a dashboard setting stops it. See [git-sync.md](git-sync.md).
+
 ## 2026-12-19 · `/review-only` (guards 1.11.0)
 
 - **`/review-only`** runs `claude-min --review-only` from a normal session, Claude Code on the phone included: a
