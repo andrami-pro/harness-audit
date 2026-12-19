@@ -68,6 +68,9 @@ keeps one:
 
 ## Hazards deploy-detect names
 
-- A workflow whose `push` trigger has no `branches:` filter: it runs on every backup push.
-- A `vercel.json` that does not stop previews of `backup/**` and `claude/**`.
+- A workflow whose `push` trigger runs on any branch: no `branches:` filter, `branches: ['**']`, `on: push`,
+  `on: [push, …]` or a block list `- push`, or a `branches-ignore:` that leaves out `backup/**` or `claude/**`. It runs
+  on every backup push. A tag-only push is fine.
+- A `vercel.json` that does not stop previews of both `backup/**` and `claude/**`.
+- A Cloudflare or Netlify project: the dashboard setting that stops branch builds, which no file shows.
 - Workflows that already deploy: a second path would deploy twice.

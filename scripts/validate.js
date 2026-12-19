@@ -5378,7 +5378,9 @@ check('ui-check accessibility: axe-core reports bad.html and stays silent on goo
 //   the secret-name list emptied .................. "FAIL snapshot leaves out .env"
 //   --no-verify dropped from the backup push ...... "FAIL dirty: backup branch pushed"
 //   the nested-repository exclusion removed ....... "FAIL nested worktree kept out of the main snapshot"
-//   -m dropped from the history check ............ "FAIL merge commit secret: <sha>"
+//   --cc dropped from the history check ........... "FAIL merge commit secret: <sha>"
+//   --cc replaced by -m ........................... "FAIL a merge that brings in pushed files with fake keys is still backed up"
+//   the origin/backup/* exclusion dropped .......... "FAIL a commit only on a backup branch is still checked"
 //   claude/* skipped among unchecked-out branches . "FAIL claude/x backup lost"
 check('git-sync: backs up unsaved work on a backup branch without touching the real one, leaves secrets out, announces cloud branches', () => {
   for (const tool of ['bash', 'flock', 'git']) {
@@ -5485,6 +5487,7 @@ check('catch-up deploy step and deploy-detect: one deploy script, after the gate
       mainList: wf('t4', 'on:\n  push:\n    branches:\n      - main\n  pull_request:'),
       inline: wf('t5', 'on: [push, pull_request]'),
       list: wf('t6', 'on:\n  - push\n  - pull_request'),
+      quotedList: wf('t7', "on:\n  - 'push'"),
     };
     const srv = mk('srv', { 'compose.yaml': 'services: {}\n', Dockerfile: 'FROM x\n', '.claude/deploy.sh': '#!/bin/sh\n' });
     const lib = mk('lib', { 'README.md': '# a library\n' });
@@ -5502,12 +5505,13 @@ check('catch-up deploy step and deploy-detect: one deploy script, after the gate
       [triggers.mainList.length === 0, 'a push limited to main (block list) was flagged'],
       [triggers.inline.length === 1, 'on: [push, pull_request] was not flagged'],
       [triggers.list.length === 1, 'on: as a block list (- push) was not flagged'],
+      [triggers.quotedList.length === 1, "on: as a quoted block list (- 'push') was not flagged"],
       [srv.targets[0]?.provider === 'server-docker' && srv.deployScript === true, 'a server project or its deploy.sh was missed'],
       [lib.targets.length === 0, 'a library got a deploy target'],
     ];
     const bad = expect.find(([ok]) => !ok);
     if (bad) throw new Error(bad[1]);
-    return `${rules.length} rules in step 5 · baseline ${version} · deploy-detect: Cloudflare, Vercel, server, library, 6 trigger shapes, half a Vercel rule`;
+    return `${rules.length} rules in step 5 · baseline ${version} · deploy-detect: Cloudflare, Vercel, server, library, 7 trigger shapes, half a Vercel rule`;
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

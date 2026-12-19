@@ -95,6 +95,17 @@ git switch -q mergy; git merge -q --no-ff --no-commit other 2>/dev/null; echo 't
 git switch -q main; git branch -q -D other; $GS backup --all --quiet
 [ -z "$(rref refs/heads/backup/$H/mergy)" ] && grep -q "NOT BACKED UP.*(mergy).*m1.txt" $HOME/.local/state/git-sync/log && ok "a key added in a merge commit is caught" || ko "merge commit secret: $(rref refs/heads/backup/$H/mergy)"
 git branch -q -D mergy; git branch -q -D claude/x; $GS backup --all --quiet
+# a merge that brings in a pushed file with a fake key (a test fixture) is not a leak: the backup goes through
+git switch -q -c fixt main; mkdir -p fx; echo 'AK'"IA"'ABCDEFGHIJKLMNOP' > fx/fake.txt; git add fx; git commit -qm fixture; git push -q origin fixt; git push -q origin fixt:main; git switch -q main; git pull -q --ff-only origin main 2>/dev/null
+git switch -q -c feature2 HEAD~1; echo f2 > f2.txt; git add f2.txt; git commit -qm f2; git merge -q --no-edit main; git switch -q main
+$GS backup --all --quiet
+[ "$(rref refs/heads/backup/$H/feature2)" = "$(git rev-parse feature2)" ] && ok "a merge that brings in pushed files with fake keys is still backed up" || ko "a merge that brings in pushed files with fake keys is still backed up"
+# a commit that is only on our own backup branch does not count as being on origin: its secret is still checked
+git switch -q -c onlybackup main; echo 'xo'"xb"'-1234567890-abcdefghij' > sl.txt; git add sl.txt; git commit -qm "slack token"
+git push -q --no-verify origin onlybackup:refs/heads/backup/$H/onlybackup; git fetch -q origin; git switch -q main
+$GS backup --all --quiet
+grep -q "NOT BACKED UP.*(onlybackup).*sl.txt" $HOME/.local/state/git-sync/log && ok "a commit only on a backup branch is still checked" || ko "a commit only on a backup branch is still checked"
+git branch -q -D feature2 onlybackup fixt; git push -q origin --delete backup/$H/onlybackup; $GS backup --all --quiet
 git worktree remove --force $T/roots/app/.claude/worktrees/feat; git branch -q -D feat; $GS backup --all --quiet
 [ -z "$(rref refs/heads/backup/$H/feat)" ] && ok "a removed worktree's backup is deleted" || ko "stale worktree backup kept"
 git clone -q $T/remote.git $T/roots/gl 2>/dev/null; cd $T/roots/gl

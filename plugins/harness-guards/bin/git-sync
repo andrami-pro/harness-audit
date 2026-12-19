@@ -179,7 +179,8 @@ excluded() {
 }
 
 # Commits are pushed as they are, so the commits of TIP that origin does not have get the same rules as the working
-# tree, file by file and commit by commit (a secret added then removed is still in the history). Prints the first
+# tree, file by file and commit by commit (a secret added then removed is still in the history). A merge commit is read
+# with --cc: only what the merge itself changed, not what it brings in from a parent already on origin. Prints the first
 # offending commit and path and returns 1. Our own backup branches do not count as being on origin.
 unpushed_commits_clean() {
   local tip="$1" wt="$2" c p
@@ -191,7 +192,7 @@ unpushed_commits_clean() {
         || git cat-file -p "$c:$p" | grep -qIE "$SECRET_RE"; then
         printf '%s %s' "$(git rev-parse --short "$c")" "$p"; return 1
       fi
-    done < <(git diff-tree -r -m --root --no-commit-id --name-only -z --diff-filter=AMT "$c")
+    done < <(git diff-tree -r --cc --root --no-commit-id --name-only -z --diff-filter=AMT "$c")
   done < <(git rev-list "$tip" --not --exclude='origin/backup/*' --remotes=origin)
   return 0
 }

@@ -43,7 +43,7 @@ function pushRunsOnEveryBranch(text) {
   if (inline) return /\bpush\b/.test(inline) ? 'runs on every push' : null;
   const block = [];
   for (let i = onIdx + 1; i < lines.length && (lines[i] === '' || /^\s/.test(lines[i])); i++) block.push(lines[i]);
-  if (block.some((l) => /^\s+-\s*push\s*$/.test(l))) return 'runs on every push';
+  if (block.some((l) => /^\s+-\s*['"]?push['"]?\s*$/.test(l))) return 'runs on every push';
   const p = block.findIndex((l) => /^\s+push:/.test(l));
   if (p < 0) return null;
   const indent = block[p].match(/^\s*/)[0].length;
@@ -78,7 +78,7 @@ function detect() {
       evidence: [wrangler],
       command: pages ? `${x} wrangler pages deploy` : `${x} wrangler deploy`,
       secrets: ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID'],
-      native: 'Workers Builds (dashboard → Settings → Builds): set the production branch to main and turn off non-production branch builds, or disconnect it when CI deploys',
+      native: pages ? 'Pages Git integration: set preview deployments to none, or disconnect it when CI deploys' : 'Workers Builds (dashboard → Settings → Builds): set the production branch to main and turn off non-production branch builds, or disconnect it when CI deploys',
     });
   }
   const vercel = ['vercel.json', '.vercel/project.json'].filter(has);
@@ -129,8 +129,11 @@ function detect() {
     hazards.push('vercel.json does not stop previews of backup/** and claude/**: add "git": { "deploymentEnabled": { "backup/**": false, "claude/**": false } }');
   }
   // A dashboard integration cannot be seen from the files: name the setting once per host that has one.
-  if (targets.some((t) => t.provider.startsWith('cloudflare'))) {
+  if (targets.some((t) => t.provider === 'cloudflare-workers')) {
     hazards.push('if Cloudflare Workers Builds is connected to this repository, it builds every branch: set the production branch to main and turn off non-production branch builds');
+  }
+  if (targets.some((t) => t.provider === 'cloudflare-pages')) {
+    hazards.push('if this Pages project builds from Git, it deploys a preview of every branch: set preview deployments to none, or to main only');
   }
   if (targets.some((t) => t.provider === 'netlify')) {
     hazards.push('if Netlify builds from Git, it builds branch deploys: limit them to main');
