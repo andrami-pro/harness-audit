@@ -97,7 +97,7 @@ Chaque ligne s'appuie sur au moins un passage enregistré. Vagues, rapports, év
 | `unverified-guard` | `git commit` et `git push` quand le dernier passage de develop-phase ou develop-spec de ce checkout s'est terminé NO VERIFICADA ; `HARNESS_ALLOW_UNVERIFIED=1` devant la commande le fait exprès |
 | `repeat-tool-guard` | Rien, il prévient seulement. Après 3, 5 et 8 appels identiques à la suite, il rappelle au modèle de relire le dernier résultat et de changer d'approche ; un prompt humain remet le compte à zéro |
 
-Neuf autres hooks (six avec `harness-guards`, trois avec `harness-loops`). Seul `project-gate` peut retenir un tour ; les autres ne bloquent rien :
+Dix autres hooks (sept avec `harness-guards`, trois avec `harness-loops`). Seul `project-gate` peut retenir un tour ; les autres ne bloquent rien :
 
 | Hook | Événement | Ce qu'il fait |
 |---|---|---|
@@ -107,9 +107,12 @@ Neuf autres hooks (six avec `harness-guards`, trois avec `harness-loops`). Seul 
 | `project-gate` | `Stop` | Lance la porte du projet (`.claude/verify.sh`, sinon le script `preflight`) quand l'arbre a changé. Au rouge, renvoie l'agent, une fois par réponse, seulement là où la porte a déjà été verte |
 | `baseline-check` | `SessionStart` | Prévient quand la base du harnais du projet est en retard et propose `/harness-guards:catch-up` |
 | `ci-watch` | `SessionStart`, `PostToolUse` | Lit `gh run list` de `main` du dépôt `origin` et dit une ligne quand elle est rouge ; consigne chaque passage dans `~/.claude/ci-log.ndjson`. Sans `gh`, rien |
+| `git-sync` | `SessionStart`, `SessionEnd` | **Inactif avant `git-sync install`.** Ensuite votre travail non poussé part sur une branche `backup/<hôte>/<branche>` sur GitHub à la fin de chaque session, toutes les 15 minutes et à l'arrêt, sans toucher votre branche ; les secrets et les dépôts publics restent dehors. À l'ouverture d'une session il nomme les branches `claude/*` laissées par une session dans le cloud ; `/harness-guards:integrate` en intègre une : [docs/git-sync.md](docs/git-sync.md) (en anglais) |
 | `prompt-router` | `UserPromptSubmit` | **Éteint sans clé TypeSafe.** Suggère le skill et le niveau de sous-agent qui conviennent au prompt, en une ligne. Envoie les 1500 premiers caractères du prompt |
 | `jev-nudge` | `SessionStart` | Sans clé, rappelle une fois par jour que Jev est éteint. Avec clé, silencieux |
 | `sync-workflows` | `SessionStart` | Garde une copie de la boucle globale `develop-phase` dans `~/.claude/harness/` et dans `.claude/harness/` (ignoré par git) de chaque projet qui a un wrapper |
+
+`/harness-guards:catch-up` configure aussi le déploiement : `.claude/deploy.sh`, lancé par la CI après la porte et seulement sur un push vers `main`, que le projet soit sur Cloudflare, Vercel, Netlify, Fly ou un serveur à vous : [docs/deploy.md](docs/deploy.md) (en anglais).
 
 ### Pi : toutes les boucles, les vagues et le routage des missions
 

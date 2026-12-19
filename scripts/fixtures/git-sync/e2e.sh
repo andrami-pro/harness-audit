@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# git-sync end to end against a fake remote, in a throwaway HOME. One PASS or FAIL line per case; exit 1 on any FAIL.
+# Run by scripts/validate.js; runnable alone: bash scripts/fixtures/git-sync/e2e.sh
+set -u
+GS="${GS:-$(cd "$(dirname "$0")/../../../plugins/harness-guards/bin" && pwd)/git-sync}"
+T=$(mktemp -d); export HOME=$T/home XDG_CONFIG_HOME=$T/home/.config XDG_STATE_HOME=$T/home/.local/state
+mkdir -p $HOME/.config/git-sync $T/roots
+# A fake gh that calls every GitHub repository public: the visibility rule is tested without the network.
+mkdir -p $T/bin; printf '#!/bin/sh\necho false\n' > $T/bin/gh; chmod +x $T/bin/gh; export PATH="$T/bin:$PATH"
+export GIT_CONFIG_GLOBAL=$T/gitconfig; git config --global user.name Tester; git config --global user.email t@x; git config --global init.defaultBranch main
+fail=0; ok() { echo "PASS $1"; }; ko() { echo "FAIL $1"; fail=1; }
+git init -q --bare $T/remote.git
+git clone -q $T/remote.git $T/roots/app 2>/dev/null; cd $T/roots/app
+echo one > a.txt; echo 'node_modules' > .gitignore; git add . && git commit -qm init && git push -q origin main
+printf 'root=%s\n' "$T/roots" > $HOME/.config/git-sync/config
+H=$(hostname -s 2>/dev/null || uname -n); H=$(printf '%s' "$H" | tr -c 'A-Za-z0-9._-' '-')
+REF="refs/heads/backup/$H/main"
+rref() { git --git-dir=$T/remote.git rev-parse -q --verify "$1"; }
+
+$GS backup --all --quiet
+[ -z "$(rref $REF)" ] && ok "clean + pushed: no backup branch" || ko "clean + pushed: no backup branch"
+
+# pre-push hook that always fails: backups must still go through
+printf '#!/bin/sh\nexit 1\n' > .git/hooks/pre-push; chmod +x .git/hooks/pre-push
+echo two >> a.txt; echo new > b.txt; echo 'SECRET=1' > .env; echo 'key AK'"IA"'ABCDEFGHIJKLMNOP' > notes.txt
+head -c 6000000 /dev/zero > big.bin; mkdir -p node_modules && echo x > node_modules/m.js
+echo staged > c.txt; git add c.txt
+echo 'private.cfg' > .claude-secret; mkdir -p .claude && echo 'private.cfg' > .claude/secret-files; echo pw > private.cfg
+before_status=$(git status --porcelain); before_idx=$(md5sum .git/index | cut -d' ' -f1)
+$GS backup --all --quiet
+S=$(rref $REF)
+[ -n "$S" ] && ok "dirty: backup branch pushed despite failing pre-push hook" || ko "dirty: backup branch pushed"
+[ "$(git --git-dir=$T/remote.git rev-parse $S^)" = "$(git rev-parse HEAD)" ] && ok "snapshot is one commit on top of HEAD" || ko "snapshot parent"
+files=$(git --git-dir=$T/remote.git ls-tree -r --name-only $S | tr '\n' ' ')
+for f in a.txt b.txt c.txt .gitignore .claude/secret-files .claude-secret; do case " $files" in *" $f "*) ok "snapshot has $f";; *) ko "snapshot has $f ($files)";; esac; done
+for f in .env notes.txt big.bin node_modules/m.js private.cfg; do case " $files" in *" $f "*) ko "snapshot leaves out $f";; *) ok "snapshot leaves out $f";; esac; done
+[ "$(git --git-dir=$T/remote.git show $S:a.txt)" = "$(printf 'one\ntwo')" ] && ok "snapshot has the unstaged edit" || ko "unstaged edit"
+[ "$before_status" = "$(git status --porcelain)" ] && ok "working tree status unchanged" || ko "status changed"
+[ "$before_idx" = "$(md5sum .git/index | cut -d' ' -f1)" ] && ok "real index unchanged" || ko "index changed"
+[ "$(git log --oneline | wc -l)" = 1 ] && ok "no commit on the real branch" || ko "commit added"
+
+n1=$(wc -l < $HOME/.local/state/git-sync/log); $GS backup --all --quiet
+[ "$(rref $REF)" = "$S" ] && ok "unchanged: nothing pushed again" || ko "unchanged repush"
+echo three >> a.txt; $GS backup --all --quiet; S2=$(rref $REF)
+[ "$S2" != "$S" ] && [ "$(git --git-dir=$T/remote.git rev-parse $S2^)" = "$(git rev-parse HEAD)" ] && ok "new edit: snapshot replaced, still one on top" || ko "replace"
+
+# tracked file that gains a secret: stays at its committed version in the snapshot
+echo 'tok gh'"p"'_abcdefghijklmnopqrstuvwxyz0123456789AB' >> a.txt; $GS backup --all --quiet
+[ "$(git --git-dir=$T/remote.git show $(rref $REF):a.txt)" = "one" ] && ok "tracked file with a token keeps its committed version" || ko "tracked secret: $(git --git-dir=$T/remote.git show $(rref $REF):a.txt | head -2)"
+
+# commit + push everything: backup branch deleted
+rm -f .env notes.txt big.bin private.cfg .git/hooks/pre-push; git checkout -q a.txt; git add -A && git commit -qm work && git push -q origin main
+$GS backup --all --quiet
+[ -z "$(rref $REF)" ] && ok "all saved: backup branch deleted" || ko "backup branch not deleted"
+
+# unpushed commit only
+echo four > d.txt; git add d.txt; git commit -qm local
+$GS backup --all --quiet
+[ "$(rref $REF)" = "$(git rev-parse HEAD)" ] && ok "unpushed commit: backup = HEAD, no extra commit" || ko "unpushed commit"
+git push -q origin main; $GS backup --all --quiet
+
+# a worktree gets its own backup branch
+git worktree add -q -b feat $T/roots/app/.claude/worktrees/feat 2>/dev/null; echo wt > $T/roots/app/.claude/worktrees/feat/w.txt
+$GS backup --all --quiet
+[ -n "$(rref refs/heads/backup/$H/feat)" ] && ok "worktree backed up on its own branch" || ko "worktree"
+echo m >> d.txt; $GS backup --all --quiet
+case " $(git --git-dir=$T/remote.git ls-tree -r --name-only $(rref $REF) | tr '\n' ' ')" in *".claude/worktrees"*) ko "nested worktree kept out of the main snapshot";; *) ok "nested worktree kept out of the main snapshot";; esac
+git checkout -q d.txt; $GS backup --all --quiet
+
+# public GitHub repository: skipped
+git clone -q $T/remote.git $T/roots/pub 2>/dev/null; cd $T/roots/pub
+git remote set-url origin https://github.com/andrami-pro/harness-audit.git; git remote set-url --push origin $T/remote.git
+git checkout -q -b pubwork; echo p > p.txt
+$GS backup --all --quiet
+[ -z "$(rref refs/heads/backup/$H/pubwork)" ] && grep -q "public repository" $HOME/.local/state/git-sync/log && ok "public repo skipped and logged" || ko "public repo: $(tail -2 $HOME/.local/state/git-sync/log)"
+printf 'allow_public=andrami-pro/harness-audit\n' >> $HOME/.config/git-sync/config; $GS backup --all --quiet
+[ -n "$(rref refs/heads/backup/$H/pubwork)" ] && ok "allow_public lets it through" || ko "allow_public"
+rm -rf $T/roots/pub
+
+# incoming: a cloud branch with a commit no local branch has
+git clone -q $T/remote.git $T/cloud 2>/dev/null; cd $T/cloud; git checkout -q -b claude/night-work; echo c > cloud.txt; git add . && git commit -qm "feat: cloud work" && git push -q origin claude/night-work
+out=$($GS incoming --all)
+case "$out" in *"origin/claude/night-work (1 commit(s)): feat: cloud work"*) ok "incoming names the cloud branch";; *) ko "incoming: $out";; esac
+out=$($GS incoming --repo $T/roots/app --hook)
+case "$out" in *"/harness-guards:integrate"*) ok "hook output points to integrate";; *) ko "hook: $out";; esac
+cd $T/roots/app; git merge -q origin/claude/night-work 2>/dev/null
+[ -z "$($GS incoming --all)" ] && ok "merged branch no longer announced" || ko "still announced"
+
+# not installed: silent no-op
+rm $HOME/.config/git-sync/config; out=$($GS backup --all; $GS incoming --all --hook); [ -z "$out" ] && ok "no config: silent no-op" || ko "no config: $out"
+# install without systemd user manager: config + binary, cron hint
+out=$($GS install $T/roots 2>&1); [ -f $HOME/.config/git-sync/config ] && [ -x $HOME/.local/bin/git-sync ] && ok "install writes config and binary" || ko "install: $out"
+
+rm -rf $T; exit $fail

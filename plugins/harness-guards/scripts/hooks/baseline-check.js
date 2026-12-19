@@ -4,8 +4,9 @@
 // 1. It tells the operator and the agent when this repository's harness baseline (the version stamped in
 //    <repo>/.claude/harness-baseline) is older than the one this plugin ships (baseline/VERSION), and offers
 //    /harness-guards:catch-up. It never runs it.
-// 2. It keeps a copy of the baseline under ~/.claude/harness-baseline/ (VERSION, CHANGELOG.md, deny.json and the two
-//    hook scripts), because a command and Pi need a path that does not move with the plugin's version. When Pi is
+// 2. It keeps a copy of the baseline under ~/.claude/harness-baseline/ (VERSION, CHANGELOG.md, deny.json,
+//    deploy-detect.js and the two hook scripts), because a command and Pi need a path that does not move with the
+//    plugin's version. When Pi is
 //    installed it also copies the Pi extension and the catch-up prompt. A copy is rewritten only when it differs.
 //
 // Until 2026-11 the baseline was installed by hand (~/.claude/hooks/*.sh, registered in ~/.claude/settings.json).
@@ -30,6 +31,7 @@ function sync() {
     ['baseline/VERSION', path.join(DEST, 'VERSION')],
     ['baseline/CHANGELOG.md', path.join(DEST, 'CHANGELOG.md')],
     ['baseline/deny.json', path.join(DEST, 'deny.json')],
+    ['baseline/deploy-detect.js', path.join(DEST, 'deploy-detect.js')],
     ['scripts/hooks/baseline-check.js', path.join(DEST, 'hooks', 'baseline-check.js')],
     ['scripts/hooks/project-gate.js', path.join(DEST, 'hooks', 'project-gate.js')],
   ];

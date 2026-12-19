@@ -97,7 +97,7 @@ Each row is backed by at least one recorded run. Waves, reports, evals and where
 | `unverified-guard` | `git commit` and `git push` after the last develop-phase or develop-spec run for this checkout ended NO VERIFICADA; `HARNESS_ALLOW_UNVERIFIED=1` in front of the command commits on purpose |
 | `repeat-tool-guard` | Nothing — it is advisory. After 3, 5 and 8 consecutive identical tool calls it reminds the model to re-read the last result and change approach; a human prompt resets the count |
 
-Nine more hooks (six with `harness-guards`, three with `harness-loops`). Only `project-gate` can hold a turn; the rest block nothing:
+Ten more hooks (seven with `harness-guards`, three with `harness-loops`). Only `project-gate` can hold a turn; the rest block nothing:
 
 | Hook | Event | What it does |
 |---|---|---|
@@ -107,9 +107,12 @@ Nine more hooks (six with `harness-guards`, three with `harness-loops`). Only `p
 | `project-gate` | `Stop` | Runs the project's own gate (`.claude/verify.sh`, else the `preflight` script) when the tree changed. On red the agent is sent back, once per reply, only where the gate has been green before. No gate, nothing runs |
 | `baseline-check` | `SessionStart` | Says when the project's harness baseline is behind and offers `/harness-guards:catch-up`. Keeps a copy of the baseline in `~/.claude/harness-baseline/` (and the Pi extension, when Pi is installed) |
 | `ci-watch` | `SessionStart`, `PostToolUse` | Reads `gh run list` for `main` of the repo `origin` names and says one line when it is red; logs each run to `~/.claude/ci-log.ndjson`. After a `git push` it notes the sha, without calling `gh`. No `gh`, no notice |
+| `git-sync` | `SessionStart`, `SessionEnd` | **Inert until `git-sync install`.** Then your unsaved work goes to a `backup/<host>/<branch>` branch on GitHub at each session end, every 15 minutes and at shutdown, without touching your branch; secrets and public repos stay out. At session start it names the `claude/*` branches a cloud session left; `/harness-guards:integrate` brings one in: [docs/git-sync.md](docs/git-sync.md) |
 | `prompt-router` | `UserPromptSubmit` | **Off unless a TypeSafe key is present.** Suggests which installed skill and which subagent tier fit the prompt, in one advisory line. Sends the first 1500 chars of the prompt — see [§Jev](plugins/harness-loops/README.md#jev--the-optional-system-one-classifier) |
 | `jev-nudge` | `SessionStart` | While no key is present, says once a day that Jev is off and names `bin/jev-setup`. Silent with a key |
 | `sync-workflows` | `SessionStart` | Keeps a copy of the global `develop-phase` loop in `~/.claude/harness/`, and in `.claude/harness/` (git-ignored) of each project that has a wrapper. Writes nothing else; says one line when a project's develop-phase is a fork or an older wrapper |
+
+`/harness-guards:catch-up` also sets up the deploy: `.claude/deploy.sh`, run by CI after the gate on push to `main` only, whether the project lives on Cloudflare, Vercel, Netlify, Fly or a server of yours: [docs/deploy.md](docs/deploy.md).
 
 ### Pi: all loops, waves and mission routing
 

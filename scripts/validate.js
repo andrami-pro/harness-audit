@@ -100,9 +100,9 @@ const SPLIT = {
   },
   'harness-guards': {
     skills: [],
-    commands: ['catch-up', 'dashboard-harness', 'session-review'],
+    commands: ['catch-up', 'dashboard-harness', 'integrate', 'session-review'],
     agents: [],
-    hooks: ['baseline-check', 'block-no-verify', 'ci-watch', 'destructive-guard', 'loop-telemetry', 'project-gate', 'quota-watch', 'repeat-tool-guard', 'secret-file-guard', 'secret-scan', 'unverified-guard', 'weekly-review'],
+    hooks: ['baseline-check', 'block-no-verify', 'ci-watch', 'destructive-guard', 'git-sync', 'loop-telemetry', 'project-gate', 'quota-watch', 'repeat-tool-guard', 'secret-file-guard', 'secret-scan', 'unverified-guard', 'weekly-review'],
   },
 };
 // A module two plugins need ships in each of them, byte for byte; the first plugin listed holds the
@@ -179,6 +179,7 @@ const HOOK_PAYLOADS = {
   UserPromptSubmit: 'user-prompt-submit.json',
   SessionStart: 'session-start.json',
   Stop: 'stop.json',
+  SessionEnd: 'session-end.json',
   SubagentStop: 'subagent-stop.json',
 };
 function hookRunProblems(dir) {
@@ -243,7 +244,7 @@ check('each plugin is self-contained: copied alone, every path it names resolves
     }
   });
   const totals = Object.entries(union).map(([k, v]) => `${v.length} ${k}`).join(', ');
-  if (totals !== '1 skills, 7 commands, 7 agents, 15 hooks') throw new Error(`the three plugins ship ${totals}; expected 1 skills, 7 commands, 7 agents, 15 hooks (2.9.0's 6 commands and 7 hooks, sync-workflows, weekly-review, quota-watch, the baseline: catch-up, baseline-check, project-gate, ci-watch and unverified-guard, and secret-file-guard)`);
+  if (totals !== '1 skills, 8 commands, 7 agents, 16 hooks') throw new Error(`the three plugins ship ${totals}; expected 1 skills, 8 commands, 7 agents, 16 hooks (2.9.0's 6 commands and 7 hooks, sync-workflows, weekly-review, quota-watch, the baseline: catch-up, baseline-check, project-gate, ci-watch and unverified-guard, secret-file-guard, and git-sync with integrate)`);
   return `${lines.join(' · ')} — union ${totals}`;
 });
 
@@ -492,9 +493,12 @@ check('project-gate blocks a regression once per reply and only where the gate w
 // Negative controls (2026-07-12, both reverted): argument-hint stripped from commands/iterate.md —
 // exit 1, "commands/iterate.md frontmatter missing argument-hint"; an extra command copied in —
 // exit 1, "commands/*.md = 7, expected exactly 6" (2026-09-06, reverted).
-check('exactly 7 commands — 5 loops, 1 observer and the baseline catch-up — each with description + argument-hint', () => {
+// 2026-12-19 raises it from 7 to 8 for integrate: git-sync announces the branches a cloud session left, and bringing
+// one in is the step where a merge goes wrong silently (a branch cut from a stale base, a clean merge of two edits
+// that contradict each other). A command fixes the order: worktree, gate, independent review, then fast-forward.
+check('exactly 8 commands — 5 loops, 1 observer, the baseline catch-up and integrate — each with description + argument-hint', () => {
   const files = commandsMd();
-  if (files.length !== 7) throw new Error(`commands/*.md = ${files.length}, expected exactly 7`);
+  if (files.length !== 8) throw new Error(`commands/*.md = ${files.length}, expected exactly 8`);
   for (const rel of files) {
     hasFrontmatterField(rel, 'description');
     hasFrontmatterField(rel, 'argument-hint');
@@ -5364,6 +5368,129 @@ check('ui-check accessibility: axe-core reports bad.html and stays silent on goo
   const good = hits.filter((h) => h.screen.includes('good.html'));
   if (good.length) throw new Error(`good.html raised an accessibility alarm — ${good[0].detail}`);
   return 'axe-core runs inside ui-check: image-alt on bad.html, nothing on good.html';
+});
+
+// git-sync (2026-12-19): unsaved work reaches GitHub on its own, on a backup branch, without touching the operator's
+// branch, index or files; secrets, big files and public repositories stay out; a cloud session's claude/* branch is
+// announced. The cases live in scripts/fixtures/git-sync/e2e.sh (a fake remote, a fake gh, a throwaway HOME).
+// Negative controls (2026-12-19, each applied, observed, reverted — all exit 1):
+//   the secret-name list emptied .................. "FAIL snapshot leaves out .env"
+//   --no-verify dropped from the backup push ...... "FAIL dirty: backup branch pushed"
+//   the nested-repository exclusion removed ....... "FAIL nested worktree kept out of the main snapshot"
+check('git-sync: backs up unsaved work on a backup branch without touching the real one, leaves secrets out, announces cloud branches', () => {
+  for (const tool of ['bash', 'flock', 'git']) {
+    try { execFileSync('sh', ['-c', `command -v ${tool}`], { stdio: 'pipe' }); } catch { skip(`${tool} is not installed`); }
+  }
+  let out;
+  try {
+    out = execFileSync('bash', [path.join(ROOT, 'scripts/fixtures/git-sync/e2e.sh')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 180000 });
+  } catch (e) { out = String(e.stdout || ''); }
+  const fails = out.split('\n').filter((l) => l.startsWith('FAIL'));
+  const passes = out.split('\n').filter((l) => l.startsWith('PASS')).length;
+  if (fails.length || passes < 30) throw new Error(fails[0] || `only ${passes} cases passed`);
+  return `${passes} cases: snapshot on top of HEAD, branch and index untouched, secrets and big files out, public repos skipped, worktrees apart, cloud branches announced`;
+});
+
+// The hook is inert until `git-sync install` wrote the config; with it, SessionStart names a cloud branch and
+// SessionEnd backs up in the background without making the session wait.
+check('git-sync hook: silent without config; names a cloud branch at session start; backs up at session end', () => {
+  const hook = path.join(ROOT, 'plugins/harness-guards/scripts/hooks/git-sync.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'git-sync-hook-'));
+  const env = { PATH: process.env.PATH, HOME: path.join(tmp, 'home'), XDG_CONFIG_HOME: path.join(tmp, 'home/.config'), XDG_STATE_HOME: path.join(tmp, 'home/.local/state'), GIT_CONFIG_GLOBAL: path.join(tmp, 'gitconfig') };
+  const sh = (cmd, cwd = tmp) => execFileSync('sh', ['-c', cmd], { cwd, env, stdio: 'pipe', encoding: 'utf8' });
+  const run = (payload) => execFileSync('node', [hook], { input: JSON.stringify(payload), env, encoding: 'utf8', timeout: 30000 });
+  try {
+    sh('git config --global user.name t && git config --global user.email t@x && git config --global init.defaultBranch main && git init -q --bare remote.git && git clone -q remote.git roots/app 2>/dev/null');
+    const app = path.join(tmp, 'roots/app');
+    sh('echo a > a && git add a && git commit -qm init && git push -q origin main && git clone -q ../../remote.git ../../cloud 2>/dev/null', app);
+    sh('git checkout -q -b claude/night && echo c > c && git add c && git commit -qm "feat: cloud work" && git push -q origin claude/night', path.join(tmp, 'cloud'));
+    const silent = run({ hook_event_name: 'SessionStart', source: 'startup', cwd: app });
+    fs.mkdirSync(path.join(tmp, 'home/.config/git-sync'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'home/.config/git-sync/config'), `root=${path.join(tmp, 'roots')}\n`);
+    const start = run({ hook_event_name: 'SessionStart', source: 'startup', cwd: app });
+    const resumed = run({ hook_event_name: 'SessionStart', source: 'resume', cwd: app });
+    sh('echo b >> a', app);
+    const t0 = Date.now();
+    run({ hook_event_name: 'SessionEnd', cwd: app });
+    const took = Date.now() - t0;
+    let backed = '';
+    for (let i = 0; i < 40 && !backed; i++) {
+      try { backed = sh("git --git-dir=remote.git for-each-ref --format='%(refname)' refs/heads/backup").trim(); } catch { /* not yet */ }
+      if (!backed) execFileSync('sleep', ['0.25']);
+    }
+    const ctx = start ? JSON.parse(start).hookSpecificOutput?.additionalContext || '' : '';
+    const expect = [
+      [silent === '', `without config the hook spoke: ${silent.slice(0, 80)}`],
+      [/origin\/claude\/night \(1 commit\(s\)\): feat: cloud work/.test(ctx), `session start did not name the cloud branch: ${ctx.slice(0, 120)}`],
+      [/never merge it unasked/.test(ctx), 'the notice does not forbid merging unasked'],
+      [resumed === '', 'a resumed session was told again'],
+      [took < 3000, `SessionEnd made the session wait ${took} ms`],
+      [/refs\/heads\/backup\/.+\/main/.test(backed), 'SessionEnd did not back up the uncommitted edit'],
+    ];
+    const bad = expect.find(([ok]) => !ok);
+    if (bad) throw new Error(bad[1]);
+    return `inert without config · cloud branch named at startup only · SessionEnd returned in ${took} ms and the backup landed`;
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// catch-up step 5 (baseline 2026.12.19): one deploy script, run by CI after the gate on push to main only, whatever the
+// host; deploy-detect finds the host from the files and the hazards that would deploy or build a backup branch.
+// Negative controls (2026-12-19, each applied, observed, reverted — all exit 1):
+//   the main-only condition struck from step 5 ... "catch-up's deploy step does not say: deploys on push to main only"
+//   VERSION left at 2026.12.09 ................... "the baseline VERSION is 2026.12.09, older than 2026.12.19 …"
+check('catch-up deploy step and deploy-detect: one deploy script, after the gate, on push to main only, any host', () => {
+  const text = read(commandPath('catch-up'));
+  const step = (text.split(/^5\. /m)[1] || '').split(/^6\. /m)[0];
+  const rules = [
+    [/deploy-detect\.js/, 'runs deploy-detect'],
+    [/`\.claude\/deploy\.sh` is the only way the project deploys/, '.claude/deploy.sh is the one way to deploy'],
+    [/`needs:` the gate job/, 'the deploy job needs the gate job'],
+    [/github\.ref ==\s+'refs\/heads\/main'/, 'deploys on push to main only'],
+    [/never cancels a deploy in progress/, 'a deploy in progress is never cancelled'],
+    [/no\s+SSH key goes into GitHub/, 'a server with its own runner deploys itself'],
+    [/Never read, print or write a secret value yourself/, 'secrets go to the operator'],
+    [/both is a double deploy/, 'one deploy path'],
+    [/backup\/\*\*": false/, 'a native integration must not build backup branches'],
+    [/never deploy to try them/, 'catch-up never deploys'],
+  ];
+  for (const [re, what] of rules) if (!re.test(step)) throw new Error(`catch-up's deploy step does not say: ${what}`);
+  const version = read('plugins/harness-guards/baseline/VERSION').trim();
+  if (version < '2026.12.19') throw new Error(`the baseline VERSION is ${version}, older than 2026.12.19: projects would not hear of the deploy rules`);
+  const entry = (read('plugins/harness-guards/baseline/CHANGELOG.md').split(/^## 2026\.12\.19$/m)[1] || '').split(/^## /m)[0];
+  if (!/deploy\.sh/.test(entry) || !/push to `main` only/.test(entry)) throw new Error('the baseline CHANGELOG has no 2026.12.19 entry for the deploy rules');
+  if (!/baseline\/deploy-detect\.js/.test(read('plugins/harness-guards/scripts/hooks/baseline-check.js'))) throw new Error('baseline-check does not copy deploy-detect.js where catch-up runs it');
+
+  const detect = path.join(ROOT, 'plugins/harness-guards/baseline/deploy-detect.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-detect-'));
+  const mk = (name, files) => {
+    const d = path.join(tmp, name);
+    for (const [f, body] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.writeFileSync(path.join(d, f), body); }
+    return JSON.parse(execFileSync('node', [detect, d, '--json'], { encoding: 'utf8' }));
+  };
+  try {
+    const cf = mk('cf', { 'wrangler.jsonc': '{"name":"x"}', 'pnpm-lock.yaml': '', 'package.json': '{"scripts":{"deploy":"astro build && wrangler deploy"}}', '.github/workflows/ci.yml': 'on:\n  push:\n    branches: [main]\njobs: {}\n' });
+    const vc = mk('vc', { 'vercel.json': '{}', 'package-lock.json': '', 'package.json': '{}', '.github/workflows/ci.yml': 'on:\n  push:\njobs: {}\n' });
+    const vcOk = mk('vcok', { 'vercel.json': '{"git":{"deploymentEnabled":{"backup/**":false,"claude/**":false}}}' });
+    const srv = mk('srv', { 'compose.yaml': 'services: {}\n', Dockerfile: 'FROM x\n', '.claude/deploy.sh': '#!/bin/sh\n' });
+    const lib = mk('lib', { 'README.md': '# a library\n' });
+    const expect = [
+      [cf.targets[0]?.provider === 'cloudflare-workers' && cf.targets[0].command === 'pnpm exec wrangler deploy', `Cloudflare not found or wrong command: ${JSON.stringify(cf.targets[0])}`],
+      [cf.packageScript === 'astro build && wrangler deploy', 'the package.json deploy script was not reported'],
+      [cf.hazards.length === 0, `a main-only workflow was flagged: ${cf.hazards[0]}`],
+      [vc.targets[0]?.provider === 'vercel' && vc.targets[0].secrets.includes('VERCEL_TOKEN'), 'Vercel not found with its token'],
+      [vc.hazards.some((h) => /runs on every push/.test(h)) && vc.hazards.some((h) => /deploymentEnabled/.test(h)), `Vercel hazards missing: ${JSON.stringify(vc.hazards)}`],
+      [vcOk.hazards.length === 0, 'a vercel.json that stops backup previews was flagged'],
+      [srv.targets[0]?.provider === 'server-docker' && srv.deployScript === true, 'a server project or its deploy.sh was missed'],
+      [lib.targets.length === 0, 'a library got a deploy target'],
+    ];
+    const bad = expect.find(([ok]) => !ok);
+    if (bad) throw new Error(bad[1]);
+    return `${rules.length} rules in step 5 · baseline ${version} · deploy-detect: Cloudflare, Vercel, server, library, hazards`;
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 const GLYPH = { pass: '✓', fail: '✗', skip: '⊘' };

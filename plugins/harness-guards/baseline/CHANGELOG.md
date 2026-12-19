@@ -16,6 +16,20 @@ copy under `~/.claude/harness-baseline/`; an edit made in the copy is overwritte
 - 2026-11-25: the gate writes each run to `~/.claude/gate-log.ndjson`; `scripts/gate-stats.js` counts, per project,
   how many regressions it caught.
 
+## 2026.12.19
+
+Every project deploys the same way, whatever the host, and only from `main`:
+
+- **`.claude/deploy.sh` is the one way a project deploys**, as `.claude/verify.sh` is its one gate. catch-up step 5
+  runs `deploy-detect.js` (Cloudflare, Vercel, Netlify, Fly, Docker on a server, or the `deploy` script of
+  `package.json`) and proposes the script.
+- **CI runs it after the gate, on push to `main` only**, in the same workflow as step 4, on the VPS runner (a target
+  server with its own runner deploys itself: no SSH key in GitHub). A red gate never deploys.
+- **One deploy path.** A native integration (Vercel Git, Workers Builds, Netlify) and a CI deploy job are a double
+  deploy: the operator keeps one. A native one must not build `backup/*` or `claude/*` branches.
+- **No workflow runs on every push**: a `git-sync` backup push must start nothing. Secrets are named to the operator,
+  who adds them with `gh secret set`; catch-up never reads or writes a value, and never deploys to try.
+
 ## 2026.12.09
 
 What elsa-agents (odysseus) went through in December, made the rule for every project:
