@@ -4,6 +4,13 @@ Every change to the harness that an operator can notice, newest first. Each entr
 not how it is built. Minor internal fixes live in the commits; they make the list only when they
 change behavior.
 
+## 2026-12-19 · `/review-only` (guards 1.11.0)
+
+- **`/review-only`** runs `claude-min --review-only` from a normal session, Claude Code on the phone included: a
+  reviewer in a fresh context checks the change in the working tree and the command reports its verdict without
+  fixing anything. In this repository it is also under `.claude/commands/`, so cloud sessions have it without the
+  plugin.
+
 ## 2026-12-18 · claude-min, an independent reviewer and light waves (guards 1.10.0, loops 1.13.0)
 
 - **`claude-min`** starts Claude Code light: a short prompt, four tools, the guards. `--review` adds a reviewer in a

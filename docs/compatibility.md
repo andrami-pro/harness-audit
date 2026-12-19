@@ -29,7 +29,7 @@ gated loops, and `SKILL.md`'s `allowed-tools`. Read
 Pi is a different story, but not the one an earlier version of this README told: **4 of the 5 loop
 commands do port to Pi**, as Pi's own prompt templates — gated on the same third-party
 [`pi-subagents`](https://github.com/nicobailon/pi-subagents) extension the 7 agents already require.
-`/session-review` and `/dashboard-harness` are the exceptions and do not port at all. Read the
+`/session-review`, `/dashboard-harness` and `/review-only` are the exceptions and do not port at all. Read the
 [Pi section](compatibility.md) before reaching for this:
 
 ```bash
@@ -83,7 +83,8 @@ templates it had written.
 plugin runtime, pointing at a script `--target pi` does not install — and both read *the transcripts
 Claude Code writes*, not Pi's sessions, which live elsewhere in a different format. Ported, each would be
 a template that looks like it works and dies on its first command. `--target pi` withholds them and says
-why. Run them from Claude Code; they read your local transcripts either way.
+why. Run them from Claude Code; they read your local transcripts either way. `/review-only` does not port to Pi either:
+it starts `claude-min`, which starts the `claude` binary.
 
 **Pi loads project `.pi/` resources only after you TRUST the project.** Interactive Pi asks on first start
 (or use `/trust`); the non-interactive modes (`-p`, `--mode json`, `--mode rpc`) never ask and skip project

@@ -14,7 +14,7 @@ claude-min --review-only "what the change was for"  # only the review, on the ch
 `--review-model`) that runs the check, verifies each criterion and breaks the code in a temporary copy to see whether
 the tests notice; then, when it ends `VERDICT: FIX`, the first session resumes for one round of fixes. `--output-format
 json` reports each step's cost. `--review-only` exits 0 on `VERDICT: CLEAN` and 3 on `VERDICT: FIX`; the
-`/dev-min-review` skill calls it from a normal session. Measured on six scrap-ui tickets (2026-12-17/18): 88-89 against
+`/review-only` command (harness-guards) calls it from a normal session, phone included, and only reports. Measured on six scrap-ui tickets (2026-12-17/18): 88-89 against
 the blind judge, about $2.90 per small ticket and $5.50 per large one.
 
 For a ticket folder, `plugins/harness-loops/scripts/develop-spec-min.js` runs the same waves as develop-spec with
