@@ -44,6 +44,9 @@ no worktree has checked out.
   cached a day; when neither answers, the repository is skipped. An SSH alias (`git@github-work:owner/repo`) is
   resolved through ssh's config. A host that is neither GitHub nor a local path is skipped unless
   `allow_remote=<host>` names it, since its visibility is unknown.
+- **`exclude=PATH`** in `~/.config/git-sync/config` keeps a repository out of every backup, its worktrees included:
+  the repository's folder or one above it, globs allowed (`exclude=~/code/client-*`). Use it for a repository whose
+  host builds every pushed branch until someone changes a dashboard setting.
 - **Pre-push hooks are skipped** (`--no-verify`) for backup pushes only: they never land on a real branch, and a test
   suite every fifteen minutes or at shutdown would defeat the point. Your own pushes keep every hook.
 - Skipped while a rebase or merge is in progress; the next run catches up. Git LFS files are not uploaded, and

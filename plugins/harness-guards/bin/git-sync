@@ -33,7 +33,7 @@ HOST_ID="$(printf '%s' "$HOST_ID" | tr -c 'A-Za-z0-9._-' '-')"
 SECRET_RE='sk-(ant-|proj-)?[A-Za-z0-9_-]{20,}|[sr]k_live_[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|gh[ousr]_[A-Za-z0-9]{36,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|-----BEGIN ([A-Z]+ )?PRIVATE KEY-----|xox[baprs]-[A-Za-z0-9-]{10,}'
 SECRET_NAMES='.env .env.* *.pem *.key *.p12 *.pfx *.jks *.keystore id_rsa* id_ed25519* id_ecdsa* id_dsa* credentials.json service-account*.json *-sa.json .npmrc .pypirc .netrc *.tfstate *.tfstate.* *.tfvars'
 
-ROOTS=(); ALLOW_PUBLIC=(); ALLOW_REMOTE=(); KEEP=(); STATE=""; MAX_FILE_MB=5; INTERVAL=15; STOP_TIMEOUT=30
+ROOTS=(); EXCLUDE=(); ALLOW_PUBLIC=(); ALLOW_REMOTE=(); KEEP=(); STATE=""; MAX_FILE_MB=5; INTERVAL=15; STOP_TIMEOUT=30
 QUIET=0; DRY=0; SHUTDOWN=0; NOTIFY=0; HOOK=0; OFFLINE=0
 
 say() { [ "$QUIET" = 1 ] || printf '%s\n' "$*"; }
@@ -50,6 +50,7 @@ load_config() {
   while IFS='=' read -r key val; do
     case "$key" in
       root) ROOTS+=("${val/#\~/$HOME}") ;;
+      exclude) EXCLUDE+=("${val/#\~/$HOME}") ;;
       allow_public) ALLOW_PUBLIC+=("$val") ;;
       allow_remote) ALLOW_REMOTE+=("$val") ;;
       max_file_mb) MAX_FILE_MB="$val" ;;
@@ -284,11 +285,25 @@ backup_worktree() {
 
 # Every repository: the worktrees, then the local branches no worktree has checked out (unpushed commits there count
 # too), then the cleanup: a backup branch this run did not keep has nothing left to save and is deleted.
+# exclude=PATH in the config keeps a repository out of every backup: PATH is the repository's main folder, or a folder
+# above it, and may hold * globs (exclude=~/code/client-*). For a repository whose host would build each backup branch
+# until a dashboard setting stops it.
+is_excluded_repo() {
+  local main="$1" pat
+  for pat in "${EXCLUDE[@]}"; do
+    pat="${pat%/}"
+    # shellcheck disable=SC2053 # the pattern is a glob on purpose
+    [[ "$main" == $pat || "$main" == $pat/* ]] && return 0
+  done
+  return 1
+}
+
 backup_repo() {
   local r="$1" url common b tip ref bad statef kept k
   cd "$r" 2>/dev/null || return 0
   url="$(git remote get-url origin 2>/dev/null)" || { log "skip $r: no origin remote"; return 0; }
   common="$(cd "$(git rev-parse --git-common-dir)" && pwd)"
+  is_excluded_repo "${common%/.git}" && { log "skip $r: excluded in $CONFIG"; return 0; }
   may_back_up "$url" "$common" || return 0
   STATE="$common/git-sync-state"; mkdir -p "$STATE"; KEEP=()
   local checked_out; checked_out="$(git worktree list --porcelain | sed -n 's#^branch refs/heads/##p')"

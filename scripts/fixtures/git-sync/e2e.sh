@@ -130,6 +130,15 @@ printf 'allow_public=andrami-pro/harness-audit\n' >> $HOME/.config/git-sync/conf
 [ -n "$(rref refs/heads/backup/$H/pubwork)" ] && ok "allow_public lets it through" || ko "allow_public"
 rm -rf $T/roots/pub
 
+# exclude=: a repository under an excluded folder gets no backup branch, a worktree of it neither
+git clone -q $T/remote.git $T/roots/client-x 2>/dev/null; cd $T/roots/client-x
+git checkout -q -b exwork; echo e > e.txt; git worktree add -q -b exwt $T/roots/client-x/.claude/worktrees/w 2>/dev/null; echo w > .claude/worktrees/w/w.txt
+printf 'exclude=%s\n' "$T/roots/client-*" >> $HOME/.config/git-sync/config; $GS backup --all --quiet
+[ -z "$(rref refs/heads/backup/$H/exwork)" ] && [ -z "$(rref refs/heads/backup/$H/exwt)" ] && grep -q "client-x: excluded" $HOME/.local/state/git-sync/log && ok "exclude= keeps a repository and its worktrees out" || ko "exclude: $(tail -2 $HOME/.local/state/git-sync/log)"
+$GS backup --repo $T/roots/client-x/.claude/worktrees/w --quiet
+[ -z "$(rref refs/heads/backup/$H/exwt)" ] && ok "exclude= also holds for a session-end backup from a worktree" || ko "exclude --repo worktree"
+sed -i '/^exclude=/d' $HOME/.config/git-sync/config; cd $T/roots/app; rm -rf $T/roots/client-x
+
 # incoming: a cloud branch with a commit no local branch has
 git clone -q $T/remote.git $T/cloud 2>/dev/null; cd $T/cloud; git checkout -q -b claude/night-work; echo c > cloud.txt; git add . && git commit -qm "feat: cloud work" && git push -q origin claude/night-work
 out=$($GS incoming --all)
