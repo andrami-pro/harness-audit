@@ -5374,6 +5374,7 @@ check('ui-check accessibility: axe-core reports bad.html and stays silent on goo
 // branch, index or files; secrets, big files and public repositories stay out; a cloud session's claude/* branch is
 // announced. The cases live in scripts/fixtures/git-sync/e2e.sh (a fake remote, a fake gh, a throwaway HOME).
 // Negative controls (2026-12-19, each applied, observed, reverted — all exit 1):
+//   `set -f` dropped from excluded_name .......... "FAIL a .env.example at the top does not unprotect .env.production"
 //   the secret-name list emptied .................. "FAIL snapshot leaves out .env"
 //   --no-verify dropped from the backup push ...... "FAIL dirty: backup branch pushed"
 //   the nested-repository exclusion removed ....... "FAIL nested worktree kept out of the main snapshot"
@@ -5387,7 +5388,7 @@ check('git-sync: backs up unsaved work on a backup branch without touching the r
   } catch (e) { out = String(e.stdout || ''); }
   const fails = out.split('\n').filter((l) => l.startsWith('FAIL'));
   const passes = out.split('\n').filter((l) => l.startsWith('PASS')).length;
-  if (fails.length || passes < 30) throw new Error(fails[0] || `only ${passes} cases passed`);
+  if (fails.length || passes < 40) throw new Error(fails[0] || `only ${passes} cases passed`);
   return `${passes} cases: snapshot on top of HEAD, branch and index untouched, secrets and big files out, public repos skipped, worktrees apart, cloud branches announced`;
 });
 
@@ -5473,6 +5474,15 @@ check('catch-up deploy step and deploy-detect: one deploy script, after the gate
     const cf = mk('cf', { 'wrangler.jsonc': '{"name":"x"}', 'pnpm-lock.yaml': '', 'package.json': '{"scripts":{"deploy":"astro build && wrangler deploy"}}', '.github/workflows/ci.yml': 'on:\n  push:\n    branches: [main]\njobs: {}\n' });
     const vc = mk('vc', { 'vercel.json': '{}', 'package-lock.json': '', 'package.json': '{}', '.github/workflows/ci.yml': 'on:\n  push:\njobs: {}\n' });
     const vcOk = mk('vcok', { 'vercel.json': '{"git":{"deploymentEnabled":{"backup/**":false,"claude/**":false}}}' });
+    const vcHalf = mk('vchalf', { 'vercel.json': '{"git":{"deploymentEnabled":{"backup/**":false}}}' });
+    const wf = (name, on) => mk(name, { '.github/workflows/w.yml': `${on}\njobs: {}\n` }).hazards;
+    const triggers = {
+      pushNextToFilteredPr: wf('t1', 'on:\n  push:\n  pull_request:\n    branches: [main]'),
+      starStar: wf('t2', "on:\n  push:\n    branches: ['**']"),
+      tagsOnly: wf('t3', 'on:\n  push:\n    tags:\n      - v*'),
+      mainList: wf('t4', 'on:\n  push:\n    branches:\n      - main\n  pull_request:'),
+      inline: wf('t5', 'on: [push, pull_request]'),
+    };
     const srv = mk('srv', { 'compose.yaml': 'services: {}\n', Dockerfile: 'FROM x\n', '.claude/deploy.sh': '#!/bin/sh\n' });
     const lib = mk('lib', { 'README.md': '# a library\n' });
     const expect = [
@@ -5482,12 +5492,18 @@ check('catch-up deploy step and deploy-detect: one deploy script, after the gate
       [vc.targets[0]?.provider === 'vercel' && vc.targets[0].secrets.includes('VERCEL_TOKEN'), 'Vercel not found with its token'],
       [vc.hazards.some((h) => /runs on every push/.test(h)) && vc.hazards.some((h) => /deploymentEnabled/.test(h)), `Vercel hazards missing: ${JSON.stringify(vc.hazards)}`],
       [vcOk.hazards.length === 0, 'a vercel.json that stops backup previews was flagged'],
+      [vcHalf.hazards.some((h) => /deploymentEnabled/.test(h)), 'a vercel.json that still builds claude/** previews passed'],
+      [triggers.pushNextToFilteredPr.length === 1, 'an unfiltered push next to a filtered pull_request was not flagged'],
+      [triggers.starStar.length === 1, "branches: ['**'] passed as filtered"],
+      [triggers.tagsOnly.length === 0, 'a tag-only push was flagged'],
+      [triggers.mainList.length === 0, 'a push limited to main (block list) was flagged'],
+      [triggers.inline.length === 1, 'on: [push, pull_request] was not flagged'],
       [srv.targets[0]?.provider === 'server-docker' && srv.deployScript === true, 'a server project or its deploy.sh was missed'],
       [lib.targets.length === 0, 'a library got a deploy target'],
     ];
     const bad = expect.find(([ok]) => !ok);
     if (bad) throw new Error(bad[1]);
-    return `${rules.length} rules in step 5 · baseline ${version} · deploy-detect: Cloudflare, Vercel, server, library, hazards`;
+    return `${rules.length} rules in step 5 · baseline ${version} · deploy-detect: Cloudflare, Vercel, server, library, 5 trigger shapes, half a Vercel rule`;
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

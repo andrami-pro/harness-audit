@@ -50,6 +50,10 @@ function refreshInstalledCopy() {
   try {
     if (!fs.existsSync(INSTALLED)) return;
     const mine = fs.readFileSync(OURS);
-    if (!mine.equals(fs.readFileSync(INSTALLED))) { fs.writeFileSync(INSTALLED, mine); fs.chmodSync(INSTALLED, 0o755); }
+    if (mine.equals(fs.readFileSync(INSTALLED))) return;
+    // A new file renamed over the old one: a run that is executing the old copy keeps reading the old bytes.
+    const tmp = `${INSTALLED}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, mine, { mode: 0o755 });
+    fs.renameSync(tmp, INSTALLED);
   } catch { /* the next session tries again */ }
 }

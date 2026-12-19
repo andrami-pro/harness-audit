@@ -7,6 +7,8 @@ T=$(mktemp -d); export HOME=$T/home XDG_CONFIG_HOME=$T/home/.config XDG_STATE_HO
 mkdir -p $HOME/.config/git-sync $T/roots
 # A fake gh that calls every GitHub repository public: the visibility rule is tested without the network.
 mkdir -p $T/bin; printf '#!/bin/sh\necho false\n' > $T/bin/gh; chmod +x $T/bin/gh; export PATH="$T/bin:$PATH"
+# A fake `ssh -G` that resolves the alias github-work to github.com, as ssh does from ~/.ssh/config.
+printf '#!/bin/sh\nfor a; do h=$a; done\n[ "$h" = github-work ] && echo "hostname github.com" || echo "hostname $h"\n' > $T/bin/ssh; chmod +x $T/bin/ssh
 export GIT_CONFIG_GLOBAL=$T/gitconfig; git config --global user.name Tester; git config --global user.email t@x; git config --global init.defaultBranch main
 fail=0; ok() { echo "PASS $1"; }; ko() { echo "FAIL $1"; fail=1; }
 git init -q --bare $T/remote.git
@@ -66,6 +68,38 @@ $GS backup --all --quiet
 echo m >> d.txt; $GS backup --all --quiet
 case " $(git --git-dir=$T/remote.git ls-tree -r --name-only $(rref $REF) | tr '\n' ' ')" in *".claude/worktrees"*) ko "nested worktree kept out of the main snapshot";; *) ok "nested worktree kept out of the main snapshot";; esac
 git checkout -q d.txt; $GS backup --all --quiet
+
+# the reviewer's cases (2026-12-19)
+$GS backup --all --quiet; [ $? -eq 0 ] && ok "backup exits 0 when online (the timer's second step runs)" || ko "backup exit code"
+echo 'API=1' > .env.example; git add .env.example; git commit -qm example; git push -q origin main
+mkdir -p apps/web; echo 'DB_PASSWORD=hunter2' > apps/web/.env.production; echo 'k = "sk_'"live"'_abcdefghijklmnopqrstuvwx"' > pay.txt; echo ok > fine.txt
+$GS backup --all --quiet; files=" $(git --git-dir=$T/remote.git ls-tree -r --name-only $(rref $REF) | tr '\n' ' ')"
+case "$files" in *" apps/web/.env.production "*) ko "a .env.example at the top does not unprotect .env.production";; *) ok "a .env.example at the top does not unprotect .env.production";; esac
+case "$files" in *" pay.txt "*) ko "a Stripe live key stays out";; *) ok "a Stripe live key stays out";; esac
+case "$files" in *" fine.txt "*) ok "an ordinary new file still goes in";; *) ko "ordinary file missing";; esac
+rm -rf apps pay.txt fine.txt
+echo 'AK'"IA"'ABCDEFGHIJKLMNOP' > leak.txt; git add leak.txt; git commit -qm "oops"; git rm -q leak.txt; git commit -qm "remove it"
+before=$(rref $REF); $GS backup --all --quiet
+[ "$(rref $REF)" != "$(git rev-parse HEAD)" ] && grep -q "NOT BACKED UP.*leak.txt" $HOME/.local/state/git-sync/log && ok "an unpushed commit with a secret in its history is not pushed, and the log says so" || ko "secret in history pushed"
+git reset -q --hard origin/main
+git branch side; git switch -q side; echo s > side.txt; git add side.txt; git commit -qm side; git switch -q main
+$GS backup --all --quiet
+[ "$(rref refs/heads/backup/$H/side)" = "$(git rev-parse side)" ] && ok "a branch not checked out with unpushed commits is backed up" || ko "side branch"
+git push -q origin side; $GS backup --all --quiet
+[ -z "$(rref refs/heads/backup/$H/side)" ] && ok "its backup goes once the branch is pushed" || ko "side backup not deleted"
+git worktree remove --force $T/roots/app/.claude/worktrees/feat; git branch -q -D feat; $GS backup --all --quiet
+[ -z "$(rref refs/heads/backup/$H/feat)" ] && ok "a removed worktree's backup is deleted" || ko "stale worktree backup kept"
+git clone -q $T/remote.git $T/roots/gl 2>/dev/null; cd $T/roots/gl
+git remote set-url origin git@gitlab.com:someone/thing.git; git remote set-url --push origin $T/remote.git
+git checkout -q -b glwork; echo g > g.txt; $GS backup --all --quiet
+[ -z "$(rref refs/heads/backup/$H/glwork)" ] && grep -q "not GitHub" $HOME/.local/state/git-sync/log && ok "a host other than GitHub is skipped" || ko "other host"
+printf 'allow_remote=gitlab.com\n' >> $HOME/.config/git-sync/config; $GS backup --all --quiet
+[ -n "$(rref refs/heads/backup/$H/glwork)" ] && ok "allow_remote lets it through" || ko "allow_remote"
+mkdir -p $HOME/.ssh; printf 'Host github-work\n  HostName github.com\n' > $HOME/.ssh/config
+git remote set-url origin git@github-work:andrami-pro/harness-audit.git; git checkout -q -b aliaswork; echo a2 > a2.txt
+$GS backup --all --quiet
+[ -z "$(rref refs/heads/backup/$H/aliaswork)" ] && grep -q "skip andrami-pro/harness-audit: public" $HOME/.local/state/git-sync/log && ok "an SSH alias of github.com is read as GitHub (and this one is public)" || ko "ssh alias: $(tail -1 $HOME/.local/state/git-sync/log)"
+cd $T/roots/app; rm -rf "${T:?}/roots/gl"
 
 # public GitHub repository: skipped
 git clone -q $T/remote.git $T/roots/pub 2>/dev/null; cd $T/roots/pub

@@ -32,6 +32,39 @@ function packageManager() {
   return null;
 }
 
+// Whether a workflow's push trigger runs on any branch, read by indentation (no YAML library in a baseline script).
+// Returns a reason, or null. `on: push`, `on: [push, …]`, a `push:` with no `branches:` of its own, and a branches
+// filter of `**` or `*` all run everywhere; a push with only `tags:` runs on no branch.
+function pushRunsOnEveryBranch(text) {
+  const lines = text.replace(/\r/g, '').split('\n').map((l) => l.replace(/\s+#.*$/, ''));
+  const onIdx = lines.findIndex((l) => /^(on|"on"|'on'|true):/.test(l));
+  if (onIdx < 0) return null;
+  const inline = lines[onIdx].replace(/^[^:]+:\s*/, '');
+  if (inline) return /\bpush\b/.test(inline) ? 'runs on every push' : null;
+  const block = [];
+  for (let i = onIdx + 1; i < lines.length && (lines[i] === '' || /^\s/.test(lines[i])); i++) block.push(lines[i]);
+  const p = block.findIndex((l) => /^\s+push:/.test(l));
+  if (p < 0) return null;
+  const indent = block[p].match(/^\s*/)[0].length;
+  const sub = [];
+  for (let i = p + 1; i < block.length && (block[i].trim() === '' || block[i].match(/^\s*/)[0].length > indent); i++) sub.push(block[i]);
+  const body = sub.join('\n');
+  const branches = body.match(/^\s+branches:[ \t]*(.*)$/m);
+  if (branches) {
+    const rest = body.slice(body.indexOf(branches[0]) + branches[0].length).split('\n').slice(1);
+    const items = [];
+    for (const l of rest) { if (/^\s+-/.test(l)) items.push(l.replace(/^\s+-\s*/, '')); else if (l.trim()) break; }
+    const values = (branches[1] ? branches[1].replace(/[[\]]/g, '').split(',') : items)
+      .map((v) => v.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean);
+    return values.some((v) => v === '**' || v === '*') ? 'runs on every branch (branches: **)' : null;
+  }
+  if (/^\s+branches-ignore:/m.test(body)) {
+    return /backup\/\*\*/.test(body) && /claude\/\*\*/.test(body) ? null : 'ignores some branches but not backup/** and claude/**';
+  }
+  if (/^\s+tags(-ignore)?:/m.test(body)) return null;
+  return 'runs on every push';
+}
+
 function detect() {
   const pm = packageManager();
   const x = pm ? pm.exec : 'npx';
@@ -87,12 +120,11 @@ function detect() {
     const text = read(path.join('.github', 'workflows', f));
     const rel = `.github/workflows/${f}`;
     if (/wrangler|vercel|netlify|flyctl|\bdeploy\b/i.test(text.replace(/^\s*#.*$/gm, ''))) workflows.push(rel);
-    const onBlock = (text.match(/^on:[\s\S]*?(?=^\S)/m) || [text])[0];
-    if (/\bpush\b/.test(onBlock) && !/branches(-ignore)?\s*:/.test(onBlock)) {
-      hazards.push(`${rel} runs on every push: a backup/* or claude/* push starts it (limit push to branches: [main])`);
-    }
+    const why = pushRunsOnEveryBranch(text);
+    if (why) hazards.push(`${rel} ${why}: a backup/* or claude/* push starts it (limit push to branches: [main])`);
   }
-  if (vercel.length && !/backup\/\*\*/.test(read('vercel.json'))) {
+  const enabled = (() => { try { return JSON.parse(read('vercel.json') || '{}').git?.deploymentEnabled || {}; } catch { return {}; } })();
+  if (vercel.length && !(enabled['backup/**'] === false && enabled['claude/**'] === false)) {
     hazards.push('vercel.json does not stop previews of backup/** and claude/**: add "git": { "deploymentEnabled": { "backup/**": false, "claude/**": false } }');
   }
   return { dir, packageManager: pm && pm.name, targets, packageScript, deployScript: has('.claude/deploy.sh'), workflows, hazards };

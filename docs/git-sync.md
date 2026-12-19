@@ -22,24 +22,32 @@ The timer covers Pi and any other agent: it looks at git folders, not at who wro
 
 ## What a backup is
 
-For each worktree of each repository under the roots, the work not yet on the remote (unpushed commits, staged and
-unstaged changes, new files) goes to **`backup/<host>/<branch>`** on `origin`:
+For each repository under the roots, the work not yet on the remote goes to **`backup/<host>/<branch>`** on `origin`:
+each worktree's unpushed commits, staged and unstaged changes and new files, and the unpushed commits of local branches
+no worktree has checked out.
 
 - **Your branch, index and files are never touched.** The snapshot is built in a temporary index. When there are
   uncommitted changes it is one commit on top of your real `HEAD`; when there are only unpushed commits it is `HEAD`.
 - **At most one snapshot per branch.** Each run overwrites the backup branch; a run that finds nothing new pushes
-  nothing. When nothing is left to save (clean tree, `HEAD` on the remote) the backup branch is deleted.
+  nothing. A backup branch with nothing left to save is deleted: the branch was pushed, the worktree was removed, the
+  local branch was deleted.
 - **Left out:** secret-looking names (`.env`, `*.pem`, `*.key`, `id_rsa*`, `credentials.json`, `.npmrc`, `*.tfstate`,
   `*.tfvars`, …), the entries of `~/.claude/secret-files` and `.claude/secret-files`, files over `max_file_mb` (5),
   files whose text matches a credential pattern (`sk-…`, `ghp_…`, `AKIA…`, private keys, Slack tokens; a tracked file
   keeps its committed version in the snapshot), `.gitignore`d files, and nested repositories (worktrees under
   `.claude/worktrees/` get their own backup branch). The log names what was left out.
+- **Unpushed commits get the same rules**, commit by commit: a secret added and removed later is still in the history.
+  A branch whose unpushed commits hold one is not backed up at all, and the log says `NOT BACKED UP` with the commit
+  and the file. Take it out of the history; the next run backs the branch up.
 - **Public repositories are skipped**: a backup branch there is public. `allow_public=owner/repo` in
   `~/.config/git-sync/config` lets one through. Visibility comes from `gh`, else from the GitHub API without a token,
-  cached seven days; when neither answers, the repository is skipped.
+  cached a day; when neither answers, the repository is skipped. An SSH alias (`git@github-work:owner/repo`) is
+  resolved through ssh's config. A host that is neither GitHub nor a local path is skipped unless
+  `allow_remote=<host>` names it, since its visibility is unknown.
 - **Pre-push hooks are skipped** (`--no-verify`) for backup pushes only: they never land on a real branch, and a test
   suite every fifteen minutes or at shutdown would defeat the point. Your own pushes keep every hook.
-- Skipped while a rebase or merge is in progress; the next run catches up. Git LFS files are not uploaded.
+- Skipped while a rebase or merge is in progress; the next run catches up. Git LFS files are not uploaded, and
+  `git stash` entries are not backed up.
 
 ## Before the first backup: workflows and previews
 
