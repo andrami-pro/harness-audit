@@ -5378,6 +5378,8 @@ check('ui-check accessibility: axe-core reports bad.html and stays silent on goo
 //   the secret-name list emptied .................. "FAIL snapshot leaves out .env"
 //   --no-verify dropped from the backup push ...... "FAIL dirty: backup branch pushed"
 //   the nested-repository exclusion removed ....... "FAIL nested worktree kept out of the main snapshot"
+//   -m dropped from the history check ............ "FAIL merge commit secret: <sha>"
+//   claude/* skipped among unchecked-out branches . "FAIL claude/x backup lost"
 check('git-sync: backs up unsaved work on a backup branch without touching the real one, leaves secrets out, announces cloud branches', () => {
   for (const tool of ['bash', 'flock', 'git']) {
     try { execFileSync('sh', ['-c', `command -v ${tool}`], { stdio: 'pipe' }); } catch { skip(`${tool} is not installed`); }
@@ -5482,13 +5484,14 @@ check('catch-up deploy step and deploy-detect: one deploy script, after the gate
       tagsOnly: wf('t3', 'on:\n  push:\n    tags:\n      - v*'),
       mainList: wf('t4', 'on:\n  push:\n    branches:\n      - main\n  pull_request:'),
       inline: wf('t5', 'on: [push, pull_request]'),
+      list: wf('t6', 'on:\n  - push\n  - pull_request'),
     };
     const srv = mk('srv', { 'compose.yaml': 'services: {}\n', Dockerfile: 'FROM x\n', '.claude/deploy.sh': '#!/bin/sh\n' });
     const lib = mk('lib', { 'README.md': '# a library\n' });
     const expect = [
       [cf.targets[0]?.provider === 'cloudflare-workers' && cf.targets[0].command === 'pnpm exec wrangler deploy', `Cloudflare not found or wrong command: ${JSON.stringify(cf.targets[0])}`],
       [cf.packageScript === 'astro build && wrangler deploy', 'the package.json deploy script was not reported'],
-      [cf.hazards.length === 0, `a main-only workflow was flagged: ${cf.hazards[0]}`],
+      [cf.hazards.length === 1 && /non-production branch builds/.test(cf.hazards[0]), `Cloudflare: expected only the Workers Builds note, got ${JSON.stringify(cf.hazards)}`],
       [vc.targets[0]?.provider === 'vercel' && vc.targets[0].secrets.includes('VERCEL_TOKEN'), 'Vercel not found with its token'],
       [vc.hazards.some((h) => /runs on every push/.test(h)) && vc.hazards.some((h) => /deploymentEnabled/.test(h)), `Vercel hazards missing: ${JSON.stringify(vc.hazards)}`],
       [vcOk.hazards.length === 0, 'a vercel.json that stops backup previews was flagged'],
@@ -5498,12 +5501,13 @@ check('catch-up deploy step and deploy-detect: one deploy script, after the gate
       [triggers.tagsOnly.length === 0, 'a tag-only push was flagged'],
       [triggers.mainList.length === 0, 'a push limited to main (block list) was flagged'],
       [triggers.inline.length === 1, 'on: [push, pull_request] was not flagged'],
+      [triggers.list.length === 1, 'on: as a block list (- push) was not flagged'],
       [srv.targets[0]?.provider === 'server-docker' && srv.deployScript === true, 'a server project or its deploy.sh was missed'],
       [lib.targets.length === 0, 'a library got a deploy target'],
     ];
     const bad = expect.find(([ok]) => !ok);
     if (bad) throw new Error(bad[1]);
-    return `${rules.length} rules in step 5 · baseline ${version} · deploy-detect: Cloudflare, Vercel, server, library, 5 trigger shapes, half a Vercel rule`;
+    return `${rules.length} rules in step 5 · baseline ${version} · deploy-detect: Cloudflare, Vercel, server, library, 6 trigger shapes, half a Vercel rule`;
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

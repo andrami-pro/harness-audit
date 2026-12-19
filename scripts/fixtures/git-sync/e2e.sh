@@ -87,6 +87,14 @@ $GS backup --all --quiet
 [ "$(rref refs/heads/backup/$H/side)" = "$(git rev-parse side)" ] && ok "a branch not checked out with unpushed commits is backed up" || ko "side branch"
 git push -q origin side; $GS backup --all --quiet
 [ -z "$(rref refs/heads/backup/$H/side)" ] && ok "its backup goes once the branch is pushed" || ko "side backup not deleted"
+git worktree add -q -b claude/x $T/roots/app/.claude/worktrees/cx 2>/dev/null; (cd $T/roots/app/.claude/worktrees/cx && echo x > x.txt && git add x.txt && git commit -qm "cloud work kept local")
+$GS backup --all --quiet; git worktree remove --force $T/roots/app/.claude/worktrees/cx; $GS backup --all --quiet
+[ "$(rref refs/heads/backup/$H/claude/x)" = "$(git rev-parse claude/x)" ] && ok "a claude/* branch kept after its worktree is removed stays backed up" || ko "claude/x backup lost"
+git switch -q -c mergy; echo m1 > m1.txt; git add m1.txt; git commit -qm m1; git switch -q -c other main; echo m2 > m2.txt; git add m2.txt; git commit -qm m2
+git switch -q mergy; git merge -q --no-ff --no-commit other 2>/dev/null; echo 'tok gh'"p"'_abcdefghijklmnopqrstuvwxyz0123456789AB' > m1.txt; git add m1.txt; git commit -qm "merge, with a key pasted while resolving"
+git switch -q main; git branch -q -D other; $GS backup --all --quiet
+[ -z "$(rref refs/heads/backup/$H/mergy)" ] && grep -q "NOT BACKED UP.*(mergy).*m1.txt" $HOME/.local/state/git-sync/log && ok "a key added in a merge commit is caught" || ko "merge commit secret: $(rref refs/heads/backup/$H/mergy)"
+git branch -q -D mergy; git branch -q -D claude/x; $GS backup --all --quiet
 git worktree remove --force $T/roots/app/.claude/worktrees/feat; git branch -q -D feat; $GS backup --all --quiet
 [ -z "$(rref refs/heads/backup/$H/feat)" ] && ok "a removed worktree's backup is deleted" || ko "stale worktree backup kept"
 git clone -q $T/remote.git $T/roots/gl 2>/dev/null; cd $T/roots/gl

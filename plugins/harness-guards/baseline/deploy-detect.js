@@ -43,6 +43,7 @@ function pushRunsOnEveryBranch(text) {
   if (inline) return /\bpush\b/.test(inline) ? 'runs on every push' : null;
   const block = [];
   for (let i = onIdx + 1; i < lines.length && (lines[i] === '' || /^\s/.test(lines[i])); i++) block.push(lines[i]);
+  if (block.some((l) => /^\s+-\s*push\s*$/.test(l))) return 'runs on every push';
   const p = block.findIndex((l) => /^\s+push:/.test(l));
   if (p < 0) return null;
   const indent = block[p].match(/^\s*/)[0].length;
@@ -126,6 +127,13 @@ function detect() {
   const enabled = (() => { try { return JSON.parse(read('vercel.json') || '{}').git?.deploymentEnabled || {}; } catch { return {}; } })();
   if (vercel.length && !(enabled['backup/**'] === false && enabled['claude/**'] === false)) {
     hazards.push('vercel.json does not stop previews of backup/** and claude/**: add "git": { "deploymentEnabled": { "backup/**": false, "claude/**": false } }');
+  }
+  // A dashboard integration cannot be seen from the files: name the setting once per host that has one.
+  if (targets.some((t) => t.provider.startsWith('cloudflare'))) {
+    hazards.push('if Cloudflare Workers Builds is connected to this repository, it builds every branch: set the production branch to main and turn off non-production branch builds');
+  }
+  if (targets.some((t) => t.provider === 'netlify')) {
+    hazards.push('if Netlify builds from Git, it builds branch deploys: limit them to main');
   }
   return { dir, packageManager: pm && pm.name, targets, packageScript, deployScript: has('.claude/deploy.sh'), workflows, hazards };
 }
