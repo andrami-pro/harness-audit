@@ -63,7 +63,7 @@ keeps one:
 - **CI job** (recommended): disconnect the native integration, or set it to build nothing.
 - **Native**: no deploy job; the integration must not build `backup/*` or `claude/*`. Vercel:
   `"git": { "deploymentEnabled": { "backup/**": false, "claude/**": false } }` in `vercel.json`. Workers Builds:
-  production branch `main`, non-production branch builds off. Netlify: branch deploys limited to `main`. A native
+  production branch `main`, non-production branch builds off. Cloudflare Pages: preview deployments set to none. Netlify: branch deploys limited to `main`. A native
   integration deploys a red `main` too.
 
 ## Hazards deploy-detect names

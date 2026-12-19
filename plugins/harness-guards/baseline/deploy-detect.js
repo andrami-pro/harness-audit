@@ -133,7 +133,7 @@ function detect() {
     hazards.push('if Cloudflare Workers Builds is connected to this repository, it builds every branch: set the production branch to main and turn off non-production branch builds');
   }
   if (targets.some((t) => t.provider === 'cloudflare-pages')) {
-    hazards.push('if this Pages project builds from Git, it deploys a preview of every branch: set preview deployments to none, or to main only');
+    hazards.push('if this Pages project builds from Git, it deploys a preview of every branch: set preview deployments to none');
   }
   if (targets.some((t) => t.provider === 'netlify')) {
     hazards.push('if Netlify builds from Git, it builds branch deploys: limit them to main');

@@ -5476,6 +5476,7 @@ check('catch-up deploy step and deploy-detect: one deploy script, after the gate
   };
   try {
     const cf = mk('cf', { 'wrangler.jsonc': '{"name":"x"}', 'pnpm-lock.yaml': '', 'package.json': '{"scripts":{"deploy":"astro build && wrangler deploy"}}', '.github/workflows/ci.yml': 'on:\n  push:\n    branches: [main]\njobs: {}\n' });
+    const pages = mk('pages', { 'wrangler.toml': 'name = "x"\npages_build_output_dir = "dist"\n' });
     const vc = mk('vc', { 'vercel.json': '{}', 'package-lock.json': '', 'package.json': '{}', '.github/workflows/ci.yml': 'on:\n  push:\njobs: {}\n' });
     const vcOk = mk('vcok', { 'vercel.json': '{"git":{"deploymentEnabled":{"backup/**":false,"claude/**":false}}}' });
     const vcHalf = mk('vchalf', { 'vercel.json': '{"git":{"deploymentEnabled":{"backup/**":false}}}' });
@@ -5494,6 +5495,8 @@ check('catch-up deploy step and deploy-detect: one deploy script, after the gate
     const expect = [
       [cf.targets[0]?.provider === 'cloudflare-workers' && cf.targets[0].command === 'pnpm exec wrangler deploy', `Cloudflare not found or wrong command: ${JSON.stringify(cf.targets[0])}`],
       [cf.packageScript === 'astro build && wrangler deploy', 'the package.json deploy script was not reported'],
+      [pages.targets[0]?.provider === 'cloudflare-pages' && /pages deploy/.test(pages.targets[0].command), `Pages not found: ${JSON.stringify(pages.targets[0])}`],
+      [pages.hazards.length === 1 && /preview deployments/.test(pages.hazards[0]) && !pages.hazards.some((h) => /Workers Builds/.test(h)), `Pages got the wrong advice: ${JSON.stringify(pages.hazards)}`],
       [cf.hazards.length === 1 && /non-production branch builds/.test(cf.hazards[0]), `Cloudflare: expected only the Workers Builds note, got ${JSON.stringify(cf.hazards)}`],
       [vc.targets[0]?.provider === 'vercel' && vc.targets[0].secrets.includes('VERCEL_TOKEN'), 'Vercel not found with its token'],
       [vc.hazards.some((h) => /runs on every push/.test(h)) && vc.hazards.some((h) => /deploymentEnabled/.test(h)), `Vercel hazards missing: ${JSON.stringify(vc.hazards)}`],
@@ -5511,7 +5514,7 @@ check('catch-up deploy step and deploy-detect: one deploy script, after the gate
     ];
     const bad = expect.find(([ok]) => !ok);
     if (bad) throw new Error(bad[1]);
-    return `${rules.length} rules in step 5 · baseline ${version} · deploy-detect: Cloudflare, Vercel, server, library, 7 trigger shapes, half a Vercel rule`;
+    return `${rules.length} rules in step 5 · baseline ${version} · deploy-detect: Workers, Pages, Vercel, server, library, 7 trigger shapes, half a Vercel rule`;
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
