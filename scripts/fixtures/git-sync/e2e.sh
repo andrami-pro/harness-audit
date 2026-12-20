@@ -148,6 +148,39 @@ case "$out" in *"/harness-guards:integrate"*) ok "hook output points to integrat
 cd $T/roots/app; git merge -q origin/claude/night-work 2>/dev/null
 [ -z "$($GS incoming --all)" ] && ok "merged branch no longer announced" || ko "still announced"
 
+# incoming: a local branch whose own branch on origin moved on (a pull request merged there)
+git --git-dir=$T/remote.git branch -q -D claude/night-work
+printf '#!/bin/sh\nprintf "%%s | %%s\\n" "$1" "$2" >> %s/notified\n' "$T" > $T/bin/notify-send; chmod +x $T/bin/notify-send
+git clone -q $T/remote.git $T/roots/behind 2>/dev/null; cd $T/roots/behind
+git branch -q solo; git branch -q --track featx origin/main
+[ -z "$($GS incoming --all)" ] && ok "up to date with origin: nothing announced" || ko "up to date: $($GS incoming --all)"
+cd $T/cloud; git fetch -q origin; git checkout -q -B main origin/main; echo m > merged.txt; git add . && git commit -qm "fix: merged on origin" && git push -q origin main
+cd $T/roots/behind; LINE='behind: origin/main (1 commit(s) your main does not have): fix: merged on origin'
+$GS incoming --all | grep -q '^behind:' && ko "a repository never pushed to from here was announced: $($GS incoming --all)" || ok "behind, but never pushed to from here and not known as private: left alone"
+printf 'private %s\n' "$(date +%s)" > .git/git-sync-visibility
+$GS incoming --all | grep -qxF "$LINE" && ok "a private repository is watched" || ko "private: $($GS incoming --all)"
+rm .git/git-sync-visibility .git/git-sync-watch
+git checkout -q -b gone; git push -q -u origin gone 2>/dev/null; git push -q origin :gone 2>/dev/null; git push -q origin solo:refs/heads/mine 2>/dev/null; git checkout -q main
+printf 'exclude=%s\n' "$T/roots/behind" >> $HOME/.config/git-sync/config
+cd $T/cloud; git checkout -q -b claude/again; echo a > again.txt; git add . && git commit -qm "feat: more cloud work" && git push -q origin claude/again; cd $T/roots/behind
+out=$($GS incoming --all)
+printf '%s\n' "$out" | grep -qxF "$LINE" && ok "a repository pushed to from here is watched, excluded from backups or not" || ko "behind: $out"
+printf '%s\n' "$out" | grep -q '^behind: origin/claude/again (' && ok "a cloud branch is still named in the same run, next to a branch whose upstream is gone" || ko "claude next to behind: $out"
+printf '%s\n' "$out" | grep -qE 'solo|gone|featx' && ko "a branch with no upstream, an upstream of another name, or one deleted on origin was announced: $out" || ok "no upstream, an upstream of another name, or one deleted on origin: not announced"
+sed -i '/^exclude=/d' $HOME/.config/git-sync/config
+rm -rf .git/logs/refs/remotes
+$GS incoming --all | grep -qxF "$LINE" && ok "still watched once the push reflog is gone" || ko "reflog gone: $($GS incoming --all)"
+: > $T/notified; $GS incoming --all --notify; $GS incoming --all --notify
+[ "$(grep -cF 'git-sync · behind | origin/main (1 commit(s) your main does not have): fix: merged on origin' $T/notified)" = 1 ] && ok "--notify sends the line once per new commit on origin" || ko "notify: $(cat $T/notified)"
+out=$($GS incoming --repo $T/roots/behind --hook)
+case "$out" in *"your main does not have"*"git pull --ff-only"*) ok "hook output points to a fast-forward pull";; *) ko "behind hook: $out";; esac
+[ "$(git rev-parse main)" != "$(git --git-dir=$T/remote.git rev-parse main)" ] && ok "incoming never moves the local branch" || ko "incoming moved main"
+git pull -q --ff-only 2>/dev/null
+$GS incoming --all | grep -q '^behind: origin/main' && ko "still behind: $($GS incoming --all)" || ok "pulled branch no longer announced"
+rm -f .git/FETCH_HEAD; $GS incoming --all >/dev/null
+[ ! -e .git/FETCH_HEAD ] && ok "nothing new on origin: one ls-remote, no fetch" || ko "a repository with nothing new was fetched"
+cd $T/roots/app; rm -rf $T/roots/behind; git --git-dir=$T/remote.git branch -q -D claude/again
+
 # not installed: silent no-op
 rm $HOME/.config/git-sync/config; out=$($GS backup --all; $GS incoming --all --hook); [ -z "$out" ] && ok "no config: silent no-op" || ko "no config: $out"
 # install without systemd user manager: config + binary, cron hint

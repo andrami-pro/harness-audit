@@ -5382,6 +5382,13 @@ check('ui-check accessibility: axe-core reports bad.html and stays silent on goo
 //   --cc replaced by -m ........................... "FAIL a merge that brings in pushed files with fake keys is still backed up"
 //   the origin/backup/* exclusion dropped .......... "FAIL a commit only on a backup branch is still checked"
 //   claude/* skipped among unchecked-out branches . "FAIL claude/x backup lost"
+//   the behind-its-origin loop absent (the script as it was before it) . "FAIL behind: " and "FAIL behind hook: "
+//   the same-name condition dropped ............... "FAIL a branch with no upstream, an upstream of another name, …"
+//   watches_origin made to return 0 ............... "FAIL a repository never pushed to from here was announced"
+//   the git-sync-watch mark never written ......... "FAIL reflog gone"
+//   the claude/* fetch run every time ............. "FAIL a repository with nothing new was fetched"
+//   the empty-rsha guard removed .................. "FAIL a repository with nothing new was fetched"
+//   the --notify dedupe removed ................... "FAIL notify"
 check('git-sync: backs up unsaved work on a backup branch without touching the real one, leaves secrets out, announces cloud branches', () => {
   for (const tool of ['bash', 'flock', 'git']) {
     try { execFileSync('sh', ['-c', `command -v ${tool}`], { stdio: 'pipe' }); } catch { skip(`${tool} is not installed`); }

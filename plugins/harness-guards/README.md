@@ -44,8 +44,8 @@ What every project on the machine gets, whatever its stack:
 
 `git-sync install ~/code` (systemd on Linux) backs up unsaved work to a `backup/<host>/<branch>` branch of `origin` at
 each session end, every 15 minutes and at shutdown (30 s at most), without touching your branch, index or files. The
-`git-sync` hook (`SessionStart`) names the `claude/*` branches a cloud session left, and `/harness-guards:integrate`
-brings one in through a worktree, the gate and an independent review. Inert until installed: [git-sync](../../docs/git-sync.md).
+`git-sync` hook (`SessionStart`) names the `claude/*` branches a cloud session left and the branches behind `origin`;
+`/harness-guards:integrate` brings one in through a worktree, the gate and a review. Inert until installed: [git-sync](../../docs/git-sync.md).
 
 ## Watch them run — `/dashboard-harness`
 
