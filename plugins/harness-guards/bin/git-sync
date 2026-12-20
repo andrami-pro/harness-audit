@@ -378,7 +378,7 @@ incoming_line() { # $1 = ref on origin, $2 = commits, $3 = subject, $4 = the loc
 }
 
 cmd_incoming() {
-  local scope=all dir="" r ref n subj since lines="" seen heads want have b rem rref rsha behind net=15 fetch_t=30 deadline=0
+  local scope=all dir="" r ref n subj since lines="" seen heads want have b rem rref rsha path behind net=15 fetch_t=30 deadline=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --all) scope=all ;; --repo) scope=repo; dir="$2"; shift ;;
@@ -411,7 +411,7 @@ cmd_incoming() {
       n="$(git -C "$r" rev-list --count "$ref" --not --branches 2>/dev/null)"
       [ "${n:-0}" -gt 0 ] || continue
       subj="$(git -C "$r" log -1 --format=%s "$ref")"
-      printf '%s\t%s\t%s\t%s\t%s\n' "$(basename "$r")" "$ref" "$n" "$subj" "$sha"
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(basename "$r")" "$ref" "$n" "$subj" "$sha" "$r"
     done
     # A local branch whose own branch on origin moved on: a pull request merged there, or a cloud session that pushed
     # to the real branch. Only the branch of the same name counts: a feature branch cut from origin/main tracks main and
@@ -432,22 +432,23 @@ cmd_incoming() {
       n="$(git -C "$r" rev-list --count "refs/heads/$b..$rsha" 2>/dev/null)"
       [ "${n:-0}" -gt 0 ] || continue
       subj="$(git -C "$r" log -1 --format=%s "$rsha")"
-      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(basename "$r")" "origin/${rref#refs/heads/}" "$n" "$subj" "$rsha" "$b"
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(basename "$r")" "origin/${rref#refs/heads/}" "$n" "$subj" "$rsha" "$r" "$b"
     done
   done >"$STATE_DIR/incoming.tsv"
   [ -s "$STATE_DIR/incoming.tsv" ] || return 0
   if [ "$HOOK" = 1 ]; then
     echo "git-sync: origin has work this checkout does not have yet:"
-    while IFS=$'\t' read -r repo ref n subj sha behind; do echo "- $(incoming_line "$ref" "$n" "$subj" "$behind")"; done <"$STATE_DIR/incoming.tsv"
+    while IFS=$'\t' read -r repo ref n subj sha path behind; do echo "- $(incoming_line "$ref" "$n" "$subj" "$behind")"; done <"$STATE_DIR/incoming.tsv"
     echo "Tell the operator in one line. To bring a claude/* branch in, they can ask for /harness-guards:integrate <branch>; never merge it unasked. A branch that is only behind its own origin branch takes git pull --ff-only in its checkout, once they ask for it."
     return 0
   fi
-  while IFS=$'\t' read -r repo ref n subj sha behind; do
+  while IFS=$'\t' read -r repo ref n subj sha path behind; do
     lines="$lines$repo: $(incoming_line "$ref" "$n" "$subj" "$behind")"$'\n'
-    # Announced once per repository, branch and commit. A bare commit is what versions before 1.12.0 wrote.
-    if [ "$NOTIFY" = 1 ] && ! grep -qxF -e "$sha" -e "$repo $ref $sha" "$seen"; then
+    # Announced once per repository (its path: two clones may share a folder name), branch and commit. A bare commit
+    # is what versions before 1.12.0 wrote, for claude/* branches only.
+    if [ "$NOTIFY" = 1 ] && ! grep -qxF "$path $ref $sha" "$seen" && ! { [ -z "$behind" ] && grep -qxF "$sha" "$seen"; }; then
       command -v notify-send >/dev/null 2>&1 && notify-send "git-sync · $repo" "$(incoming_line "$ref" "$n" "$subj" "$behind")" 2>/dev/null
-      echo "$repo $ref $sha" >>"$seen"
+      echo "$path $ref $sha" >>"$seen"
     fi
   done <"$STATE_DIR/incoming.tsv"
   [ "$NOTIFY" = 1 ] || printf '%s' "$lines"

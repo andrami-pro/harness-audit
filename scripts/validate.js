@@ -5389,6 +5389,10 @@ check('ui-check accessibility: axe-core reports bad.html and stays silent on goo
 //   the claude/* fetch run every time ............. "FAIL a repository with nothing new was fetched"
 //   the empty-rsha guard removed .................. "FAIL a repository with nothing new was fetched"
 //   the --notify dedupe removed ................... "FAIL notify"
+//   the 30-day cutoff of a behind branch removed .. "FAIL a commit older than 30 days was announced"
+//   bare commits of earlier versions not honored .. "FAIL a claude/* branch announced by an earlier version was announced again"
+//   bare commits honored for every row ............ "FAIL notify"
+//   the hook's network wait left at 15 seconds .... "FAIL slow origin: 9 s"
 check('git-sync: backs up unsaved work on a backup branch without touching the real one, leaves secrets out, announces cloud branches', () => {
   for (const tool of ['bash', 'flock', 'git']) {
     try { execFileSync('sh', ['-c', `command -v ${tool}`], { stdio: 'pipe' }); } catch { skip(`${tool} is not installed`); }

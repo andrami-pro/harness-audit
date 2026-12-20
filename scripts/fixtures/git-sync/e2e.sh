@@ -170,8 +170,19 @@ printf '%s\n' "$out" | grep -qE 'solo|gone|featx' && ko "a branch with no upstre
 sed -i '/^exclude=/d' $HOME/.config/git-sync/config
 rm -rf .git/logs/refs/remotes
 $GS incoming --all | grep -qxF "$LINE" && ok "still watched once the push reflog is gone" || ko "reflog gone: $($GS incoming --all)"
+# an announcement file from before 1.12.0 holds bare commits: one silences its claude/* branch, never a branch that is behind
+git --git-dir=$T/remote.git rev-parse claude/again main > $HOME/.local/state/git-sync/announced
 : > $T/notified; $GS incoming --all --notify; $GS incoming --all --notify
 [ "$(grep -cF 'git-sync · behind | origin/main (1 commit(s) your main does not have): fix: merged on origin' $T/notified)" = 1 ] && ok "--notify sends the line once per new commit on origin" || ko "notify: $(cat $T/notified)"
+grep -q 'claude/again' $T/notified && ko "a claude/* branch announced by an earlier version was announced again: $(cat $T/notified)" || ok "a bare commit from an earlier version still silences its claude/* branch, and only that"
+# a commit older than 30 days on origin is not news
+git checkout -q -b old; git push -q -u origin old 2>/dev/null; git checkout -q main
+(cd $T/cloud; git fetch -q origin; git checkout -q -B old origin/old; echo o > old.txt; git add .; GIT_AUTHOR_DATE='2020-01-01T00:00:00' GIT_COMMITTER_DATE='2020-01-01T00:00:00' git commit -qm "chore: old news"; git push -q origin old)
+$GS incoming --all | grep -q 'origin/old' && ko "a commit older than 30 days was announced: $($GS incoming --all)" || ok "behind by a commit older than 30 days: not announced"
+# the session-start hook is cut off at 20 seconds: a slow origin costs it 5 seconds, not 15
+mkdir -p $T/slow; printf '#!/bin/sh\ncase " $* " in *" ls-remote "*) sleep 8;; esac\nexec %s "$@"\n' "$(command -v git)" > $T/slow/git; chmod +x $T/slow/git
+t0=$(date +%s); out=$(PATH="$T/slow:$PATH" $GS incoming --repo $T/roots/behind --hook); t1=$(date +%s)
+[ -z "$out" ] && [ $((t1 - t0)) -lt 8 ] && ok "hook: an origin that does not answer in 5 seconds is given up on" || ko "slow origin: $((t1 - t0)) s, out: $out"
 out=$($GS incoming --repo $T/roots/behind --hook)
 case "$out" in *"your main does not have"*"git pull --ff-only"*) ok "hook output points to a fast-forward pull";; *) ko "behind hook: $out";; esac
 [ "$(git rev-parse main)" != "$(git --git-dir=$T/remote.git rev-parse main)" ] && ok "incoming never moves the local branch" || ko "incoming moved main"
