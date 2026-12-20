@@ -16,7 +16,7 @@ git-sync uninstall
 | A Claude Code session ends | `git-sync backup` for that repository, in the background (the `git-sync` hook, `SessionEnd`) |
 | Every 15 minutes (`--interval`) | `git-sync backup --all`, then `git-sync incoming --all --notify` (a systemd user timer) |
 | Shutdown or logout | `git-sync backup --all --shutdown`, 30 seconds at most (`--stop-timeout`), then the machine goes on shutting down |
-| A Claude Code session starts | `git-sync incoming` for that repository: one line per `claude/*` branch with commits no local branch has |
+| A Claude Code session starts | `git-sync incoming` for that repository: one line per `claude/*` branch with commits no local branch has, and per local branch that is behind its own branch on `origin` |
 
 The timer covers Pi and any other agent: it looks at git folders, not at who wrote the changes.
 
@@ -44,6 +44,9 @@ no worktree has checked out.
   cached a day; when neither answers, the repository is skipped. An SSH alias (`git@github-work:owner/repo`) is
   resolved through ssh's config. A host that is neither GitHub nor a local path is skipped unless
   `allow_remote=<host>` names it, since its visibility is unknown.
+- **`exclude=PATH`** in `~/.config/git-sync/config` keeps a repository out of every backup, its worktrees included:
+  the repository's folder or one above it, globs allowed (`exclude=~/code/client-*`). Use it for a repository whose
+  host builds every pushed branch until someone changes a dashboard setting.
 - **Pre-push hooks are skipped** (`--no-verify`) for backup pushes only: they never land on a real branch, and a test
   suite every fifteen minutes or at shutdown would defeat the point. Your own pushes keep every hook.
 - Skipped while a rebase or merge is in progress; the next run catches up. Git LFS files are not uploaded, and
@@ -87,6 +90,14 @@ merges. `/harness-guards:integrate origin/claude/loving-thompson` does it in ord
 changes, checks the branch was cut from the right base, merges in a separate worktree, runs the gate, has
 `claude-min --review-only` review it, and only then fast-forwards your branch. Your uncommitted work is never stashed
 or reset.
+
+The same notice covers a local branch whose own branch on `origin` moved on, after a pull request merged there or a
+cloud session pushed to the real branch: `origin/main (3 commit(s) your main does not have): …`. Nothing is pulled
+for you; `git pull --ff-only` in that checkout brings it up to date. Only the branch of the same name counts (a
+feature branch cut from `origin/main` is behind it by design), and a commit older than 30 days is not news, as for a
+`claude/*` branch. It covers a repository a backup run found private and one this computer has pushed to, from then
+on: a clone of someone else's project is behind most days. `exclude=` stops backups only; an excluded repository
+keeps the `claude/*` notice, and gets this one once this computer has pushed to it.
 
 ## Limits
 

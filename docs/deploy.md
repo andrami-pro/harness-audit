@@ -27,7 +27,9 @@ In the CI workflow of catch-up step 4, next to the gate job:
     needs: gate
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, vps]
-    concurrency: { group: deploy-${{ github.repository }}, cancel-in-progress: false }
+    concurrency:                                   # block form: ${{ }} breaks a one-line { } mapping
+      group: deploy-${{ github.repository }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - run: pnpm install --frozen-lockfile        # the project's own install

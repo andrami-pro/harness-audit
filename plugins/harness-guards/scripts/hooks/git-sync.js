@@ -3,7 +3,8 @@
 // ~/.config/git-sync/config: installing the plugin backs nothing up by itself.
 //
 // SessionStart (startup): says, in one line per branch, which origin/claude/* branches carry commits no local branch
-// has: the work a cloud session left. It never merges. It also refreshes ~/.local/bin/git-sync, the copy the systemd
+// has (the work a cloud session left) and which local branches are behind their own branch on origin. It never merges
+// or pulls. It also refreshes ~/.local/bin/git-sync, the copy the systemd
 // units run, when the plugin's own copy changed.
 // SessionEnd: starts `git-sync backup --repo <cwd>` in the background and returns at once, so closing a session never
 // waits on the network.

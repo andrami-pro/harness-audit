@@ -130,6 +130,15 @@ printf 'allow_public=andrami-pro/harness-audit\n' >> $HOME/.config/git-sync/conf
 [ -n "$(rref refs/heads/backup/$H/pubwork)" ] && ok "allow_public lets it through" || ko "allow_public"
 rm -rf $T/roots/pub
 
+# exclude=: a repository under an excluded folder gets no backup branch, a worktree of it neither
+git clone -q $T/remote.git $T/roots/client-x 2>/dev/null; cd $T/roots/client-x
+git checkout -q -b exwork; echo e > e.txt; git worktree add -q -b exwt $T/roots/client-x/.claude/worktrees/w 2>/dev/null; echo w > .claude/worktrees/w/w.txt
+printf 'exclude=%s\n' "$T/roots/client-*" >> $HOME/.config/git-sync/config; $GS backup --all --quiet
+[ -z "$(rref refs/heads/backup/$H/exwork)" ] && [ -z "$(rref refs/heads/backup/$H/exwt)" ] && grep -q "client-x: excluded" $HOME/.local/state/git-sync/log && ok "exclude= keeps a repository and its worktrees out" || ko "exclude: $(tail -2 $HOME/.local/state/git-sync/log)"
+$GS backup --repo $T/roots/client-x/.claude/worktrees/w --quiet
+[ -z "$(rref refs/heads/backup/$H/exwt)" ] && ok "exclude= also holds for a session-end backup from a worktree" || ko "exclude --repo worktree"
+sed -i '/^exclude=/d' $HOME/.config/git-sync/config; cd $T/roots/app; rm -rf $T/roots/client-x
+
 # incoming: a cloud branch with a commit no local branch has
 git clone -q $T/remote.git $T/cloud 2>/dev/null; cd $T/cloud; git checkout -q -b claude/night-work; echo c > cloud.txt; git add . && git commit -qm "feat: cloud work" && git push -q origin claude/night-work
 out=$($GS incoming --all)
@@ -138,6 +147,50 @@ out=$($GS incoming --repo $T/roots/app --hook)
 case "$out" in *"/harness-guards:integrate"*) ok "hook output points to integrate";; *) ko "hook: $out";; esac
 cd $T/roots/app; git merge -q origin/claude/night-work 2>/dev/null
 [ -z "$($GS incoming --all)" ] && ok "merged branch no longer announced" || ko "still announced"
+
+# incoming: a local branch whose own branch on origin moved on (a pull request merged there)
+git --git-dir=$T/remote.git branch -q -D claude/night-work
+printf '#!/bin/sh\nprintf "%%s | %%s\\n" "$1" "$2" >> %s/notified\n' "$T" > $T/bin/notify-send; chmod +x $T/bin/notify-send
+git clone -q $T/remote.git $T/roots/behind 2>/dev/null; cd $T/roots/behind
+git branch -q solo; git branch -q --track featx origin/main
+[ -z "$($GS incoming --all)" ] && ok "up to date with origin: nothing announced" || ko "up to date: $($GS incoming --all)"
+cd $T/cloud; git fetch -q origin; git checkout -q -B main origin/main; echo m > merged.txt; git add . && git commit -qm "fix: merged on origin" && git push -q origin main
+cd $T/roots/behind; LINE='behind: origin/main (1 commit(s) your main does not have): fix: merged on origin'
+$GS incoming --all | grep -q '^behind:' && ko "a repository never pushed to from here was announced: $($GS incoming --all)" || ok "behind, but never pushed to from here and not known as private: left alone"
+printf 'private %s\n' "$(date +%s)" > .git/git-sync-visibility
+$GS incoming --all | grep -qxF "$LINE" && ok "a private repository is watched" || ko "private: $($GS incoming --all)"
+rm .git/git-sync-visibility .git/git-sync-watch
+git checkout -q -b gone; git push -q -u origin gone 2>/dev/null; git push -q origin :gone 2>/dev/null; git push -q origin solo:refs/heads/mine 2>/dev/null; git checkout -q main
+printf 'exclude=%s\n' "$T/roots/behind" >> $HOME/.config/git-sync/config
+cd $T/cloud; git checkout -q -b claude/again; echo a > again.txt; git add . && git commit -qm "feat: more cloud work" && git push -q origin claude/again; cd $T/roots/behind
+out=$($GS incoming --all)
+printf '%s\n' "$out" | grep -qxF "$LINE" && ok "a repository pushed to from here is watched, excluded from backups or not" || ko "behind: $out"
+printf '%s\n' "$out" | grep -q '^behind: origin/claude/again (' && ok "a cloud branch is still named in the same run, next to a branch whose upstream is gone" || ko "claude next to behind: $out"
+printf '%s\n' "$out" | grep -qE 'solo|gone|featx' && ko "a branch with no upstream, an upstream of another name, or one deleted on origin was announced: $out" || ok "no upstream, an upstream of another name, or one deleted on origin: not announced"
+sed -i '/^exclude=/d' $HOME/.config/git-sync/config
+rm -rf .git/logs/refs/remotes
+$GS incoming --all | grep -qxF "$LINE" && ok "still watched once the push reflog is gone" || ko "reflog gone: $($GS incoming --all)"
+# an announcement file from before 1.12.0 holds bare commits: one silences its claude/* branch, never a branch that is behind
+git --git-dir=$T/remote.git rev-parse claude/again main > $HOME/.local/state/git-sync/announced
+: > $T/notified; $GS incoming --all --notify; $GS incoming --all --notify
+[ "$(grep -cF 'git-sync · behind | origin/main (1 commit(s) your main does not have): fix: merged on origin' $T/notified)" = 1 ] && ok "--notify sends the line once per new commit on origin" || ko "notify: $(cat $T/notified)"
+grep -q 'claude/again' $T/notified && ko "a claude/* branch announced by an earlier version was announced again: $(cat $T/notified)" || ok "a bare commit from an earlier version still silences its claude/* branch, and only that"
+# a commit older than 30 days on origin is not news
+git checkout -q -b old; git push -q -u origin old 2>/dev/null; git checkout -q main
+(cd $T/cloud; git fetch -q origin; git checkout -q -B old origin/old; echo o > old.txt; git add .; GIT_AUTHOR_DATE='2020-01-01T00:00:00' GIT_COMMITTER_DATE='2020-01-01T00:00:00' git commit -qm "chore: old news"; git push -q origin old)
+$GS incoming --all | grep -q 'origin/old' && ko "a commit older than 30 days was announced: $($GS incoming --all)" || ok "behind by a commit older than 30 days: not announced"
+# the session-start hook is cut off at 20 seconds: a slow origin costs it 5 seconds, not 15
+mkdir -p $T/slow; printf '#!/bin/sh\ncase " $* " in *" ls-remote "*) sleep 8;; esac\nexec %s "$@"\n' "$(command -v git)" > $T/slow/git; chmod +x $T/slow/git
+t0=$(date +%s); out=$(PATH="$T/slow:$PATH" $GS incoming --repo $T/roots/behind --hook); t1=$(date +%s)
+[ -z "$out" ] && [ $((t1 - t0)) -lt 8 ] && ok "hook: an origin that does not answer in 5 seconds is given up on" || ko "slow origin: $((t1 - t0)) s, out: $out"
+out=$($GS incoming --repo $T/roots/behind --hook)
+case "$out" in *"your main does not have"*"git pull --ff-only"*) ok "hook output points to a fast-forward pull";; *) ko "behind hook: $out";; esac
+[ "$(git rev-parse main)" != "$(git --git-dir=$T/remote.git rev-parse main)" ] && ok "incoming never moves the local branch" || ko "incoming moved main"
+git pull -q --ff-only 2>/dev/null
+$GS incoming --all | grep -q '^behind: origin/main' && ko "still behind: $($GS incoming --all)" || ok "pulled branch no longer announced"
+rm -f .git/FETCH_HEAD; $GS incoming --all >/dev/null
+[ ! -e .git/FETCH_HEAD ] && ok "nothing new on origin: one ls-remote, no fetch" || ko "a repository with nothing new was fetched"
+cd $T/roots/app; rm -rf $T/roots/behind; git --git-dir=$T/remote.git branch -q -D claude/again
 
 # not installed: silent no-op
 rm $HOME/.config/git-sync/config; out=$($GS backup --all; $GS incoming --all --hook); [ -z "$out" ] && ok "no config: silent no-op" || ko "no config: $out"

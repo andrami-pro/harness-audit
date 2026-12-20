@@ -19,7 +19,10 @@
 # Backup pushes skip pre-push hooks (--no-verify): they never land on a real branch, a gate that runs a test suite every
 # fifteen minutes or at shutdown would defeat the point, and the checks above stand in for a secret-scanning hook.
 #
-# incoming: fetches origin's claude/* branches and names those with commits no local branch has.
+# incoming: fetches origin's claude/* branches and names those with commits no local branch has. It also names a local
+# branch whose own branch on origin has commits it lacks (a pull request merged there, a cloud session that pushed to
+# the real branch), when the repository is private or this computer has pushed to it. It never merges or pulls, and
+# exclude= does not apply to it.
 #
 # Nothing happens before `git-sync install` writes the config file: the hooks and the units check for it.
 set -u
@@ -33,7 +36,7 @@ HOST_ID="$(printf '%s' "$HOST_ID" | tr -c 'A-Za-z0-9._-' '-')"
 SECRET_RE='sk-(ant-|proj-)?[A-Za-z0-9_-]{20,}|[sr]k_live_[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|gh[ousr]_[A-Za-z0-9]{36,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|-----BEGIN ([A-Z]+ )?PRIVATE KEY-----|xox[baprs]-[A-Za-z0-9-]{10,}'
 SECRET_NAMES='.env .env.* *.pem *.key *.p12 *.pfx *.jks *.keystore id_rsa* id_ed25519* id_ecdsa* id_dsa* credentials.json service-account*.json *-sa.json .npmrc .pypirc .netrc *.tfstate *.tfstate.* *.tfvars'
 
-ROOTS=(); ALLOW_PUBLIC=(); ALLOW_REMOTE=(); KEEP=(); STATE=""; MAX_FILE_MB=5; INTERVAL=15; STOP_TIMEOUT=30
+ROOTS=(); EXCLUDE=(); ALLOW_PUBLIC=(); ALLOW_REMOTE=(); KEEP=(); STATE=""; MAX_FILE_MB=5; INTERVAL=15; STOP_TIMEOUT=30
 QUIET=0; DRY=0; SHUTDOWN=0; NOTIFY=0; HOOK=0; OFFLINE=0
 
 say() { [ "$QUIET" = 1 ] || printf '%s\n' "$*"; }
@@ -50,6 +53,7 @@ load_config() {
   while IFS='=' read -r key val; do
     case "$key" in
       root) ROOTS+=("${val/#\~/$HOME}") ;;
+      exclude) EXCLUDE+=("${val/#\~/$HOME}") ;;
       allow_public) ALLOW_PUBLIC+=("$val") ;;
       allow_remote) ALLOW_REMOTE+=("$val") ;;
       max_file_mb) MAX_FILE_MB="$val" ;;
@@ -284,11 +288,25 @@ backup_worktree() {
 
 # Every repository: the worktrees, then the local branches no worktree has checked out (unpushed commits there count
 # too), then the cleanup: a backup branch this run did not keep has nothing left to save and is deleted.
+# exclude=PATH in the config keeps a repository out of every backup: PATH is the repository's main folder, or a folder
+# above it, and may hold * globs (exclude=~/code/client-*). For a repository whose host would build each backup branch
+# until a dashboard setting stops it.
+is_excluded_repo() {
+  local main="$1" pat
+  for pat in "${EXCLUDE[@]}"; do
+    pat="${pat%/}"
+    # shellcheck disable=SC2053 # the pattern is a glob on purpose
+    [[ "$main" == $pat || "$main" == $pat/* ]] && return 0
+  done
+  return 1
+}
+
 backup_repo() {
   local r="$1" url common b tip ref bad statef kept k
   cd "$r" 2>/dev/null || return 0
   url="$(git remote get-url origin 2>/dev/null)" || { log "skip $r: no origin remote"; return 0; }
   common="$(cd "$(git rev-parse --git-common-dir)" && pwd)"
+  is_excluded_repo "${common%/.git}" && { log "skip $r: excluded in $CONFIG"; return 0; }
   may_back_up "$url" "$common" || return 0
   STATE="$common/git-sync-state"; mkdir -p "$STATE"; KEEP=()
   local checked_out; checked_out="$(git worktree list --porcelain | sed -n 's#^branch refs/heads/##p')"
@@ -340,8 +358,27 @@ cmd_backup() {
   return 0
 }
 
+# 0 when a branch behind its origin is worth a line there: a private repository, or one this computer has pushed to.
+# A clone of someone else's public project is behind most days, and nobody asked. No network: the visibility is the
+# one a backup run cached, the pushes are in the reflogs of the remote-tracking branches. Neither lasts (git deletes
+# the reflog of a branch pruned after its pull request merged, and an excluded repository never gets the cache), so
+# the first time either is seen the repository is marked in its git dir and stays watched.
+watches_origin() { # $1 = repository
+  local common vis="" age
+  common="$(cd "$1" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd)" || return 1
+  [ -f "$common/git-sync-watch" ] && return 0
+  [ -f "$common/git-sync-visibility" ] && read -r vis age <"$common/git-sync-visibility"
+  [ "$vis" = private ] || grep -rqs 'update by push' "$common/logs/refs/remotes/origin" 2>/dev/null || return 1
+  : >"$common/git-sync-watch"
+}
+
+incoming_line() { # $1 = ref on origin, $2 = commits, $3 = subject, $4 = the local branch that is behind (empty: a claude/* branch)
+  if [ -n "$4" ]; then printf '%s (%s commit(s) your %s does not have): %s' "$1" "$2" "$4" "$3"
+  else printf '%s (%s commit(s)): %s' "$1" "$2" "$3"; fi
+}
+
 cmd_incoming() {
-  local scope=all dir="" r ref n subj since lines="" seen
+  local scope=all dir="" r ref n subj since lines="" seen heads want have b rem rref rsha path behind net=15 fetch_t=30 deadline=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --all) scope=all ;; --repo) scope=repo; dir="$2"; shift ;;
@@ -351,34 +388,67 @@ cmd_incoming() {
     shift
   done
   load_config || return 0
+  # The session-start hook is cut off after 20 seconds and then says nothing at all: there, shorter waits on the
+  # network and no new fetch once 12 seconds have gone. A branch left out that way is named by the next timer run.
+  [ "$HOOK" = 1 ] && { net=5; fetch_t=5; deadline=$(( $(date +%s) + 12 )); }
   since=$(( $(date +%s) - 30 * 86400 ))
   seen="$STATE_DIR/announced"; mkdir -p "$STATE_DIR"; touch "$seen"
   { if [ "$scope" = repo ]; then
       main_repo_of "$dir"
     else repos_under_roots; fi; } | while read -r r; do
     git -C "$r" remote get-url origin >/dev/null 2>&1 || continue
-    timeout 15 git -C "$r" fetch -q --no-tags --prune origin '+refs/heads/claude/*:refs/remotes/origin/claude/*' 2>/dev/null || continue
+    # One ls-remote per repository answers both questions below. The claude/* fetch follows only when origin's claude/*
+    # branches are not the ones fetched last time, so a quiet repository costs a single round trip.
+    heads="$(timeout "$net" git -C "$r" ls-remote --heads origin 2>/dev/null)" || continue
+    want="$(printf '%s\n' "$heads" | awk '$2 ~ /^refs\/heads\/claude\// { sub(/^refs\/heads\//, "refs/remotes/origin/", $2); print $1, $2 }' | sort)"
+    have="$(git -C "$r" for-each-ref refs/remotes/origin/claude --format='%(objectname) %(refname)' | sort)"
+    if [ "$want" != "$have" ]; then
+      timeout "$net" git -C "$r" fetch -q --no-tags --prune origin '+refs/heads/claude/*:refs/remotes/origin/claude/*' 2>/dev/null || continue
+    fi
     git -C "$r" for-each-ref refs/remotes/origin/claude --format='%(refname:short) %(objectname) %(committerdate:unix)' |
     while read -r ref sha when; do
       [ "$when" -lt "$since" ] && continue
       n="$(git -C "$r" rev-list --count "$ref" --not --branches 2>/dev/null)"
       [ "${n:-0}" -gt 0 ] || continue
       subj="$(git -C "$r" log -1 --format=%s "$ref")"
-      printf '%s\t%s\t%s\t%s\t%s\n' "$(basename "$r")" "$ref" "$n" "$subj" "$sha"
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(basename "$r")" "$ref" "$n" "$subj" "$sha" "$r"
+    done
+    # A local branch whose own branch on origin moved on: a pull request merged there, or a cloud session that pushed
+    # to the real branch. Only the branch of the same name counts: a feature branch cut from origin/main tracks main and
+    # is behind it by design. Only a branch that is really behind costs a fetch.
+    watches_origin "$r" || continue
+    git -C "$r" for-each-ref refs/heads --format='%(refname:short)%09%(upstream:remotename)%09%(upstream:remoteref)' |
+    while IFS=$'\t' read -r b rem rref; do
+      [ "$rem" = origin ] && [ "$rref" = "refs/heads/$b" ] || continue
+      case "$rref" in refs/heads/claude/*|refs/heads/backup/*) continue ;; esac
+      rsha="$(printf '%s\n' "$heads" | awk -v ref="$rref" '$2 == ref { print $1 }')"
+      [ -n "$rsha" ] || continue
+      git -C "$r" merge-base --is-ancestor "$rsha" "refs/heads/$b" 2>/dev/null && continue
+      if ! git -C "$r" cat-file -e "$rsha^{commit}" 2>/dev/null; then
+        [ "$deadline" = 0 ] || [ "$(date +%s)" -lt "$deadline" ] || continue
+        timeout "$fetch_t" git -C "$r" fetch -q --no-tags origin "+$rref:refs/remotes/origin/${rref#refs/heads/}" 2>/dev/null || continue
+      fi
+      [ "$(git -C "$r" log -1 --format=%ct "$rsha" 2>/dev/null || echo 0)" -ge "$since" ] || continue
+      n="$(git -C "$r" rev-list --count "refs/heads/$b..$rsha" 2>/dev/null)"
+      [ "${n:-0}" -gt 0 ] || continue
+      subj="$(git -C "$r" log -1 --format=%s "$rsha")"
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(basename "$r")" "origin/${rref#refs/heads/}" "$n" "$subj" "$rsha" "$r" "$b"
     done
   done >"$STATE_DIR/incoming.tsv"
   [ -s "$STATE_DIR/incoming.tsv" ] || return 0
   if [ "$HOOK" = 1 ]; then
-    echo "git-sync: a cloud session left work this checkout does not have yet:"
-    while IFS=$'\t' read -r repo ref n subj sha; do echo "- $ref ($n commit(s)): $subj"; done <"$STATE_DIR/incoming.tsv"
-    echo "Tell the operator in one line. To bring a branch in, they can ask for /harness-guards:integrate <branch>; never merge it unasked."
+    echo "git-sync: origin has work this checkout does not have yet:"
+    while IFS=$'\t' read -r repo ref n subj sha path behind; do echo "- $(incoming_line "$ref" "$n" "$subj" "$behind")"; done <"$STATE_DIR/incoming.tsv"
+    echo "Tell the operator in one line. To bring a claude/* branch in, they can ask for /harness-guards:integrate <branch>; never merge it unasked. A branch that is only behind its own origin branch takes git pull --ff-only in its checkout, once they ask for it."
     return 0
   fi
-  while IFS=$'\t' read -r repo ref n subj sha; do
-    lines="$lines$repo: $ref ($n commit(s)): $subj"$'\n'
-    if [ "$NOTIFY" = 1 ] && ! grep -qx "$sha" "$seen"; then
-      command -v notify-send >/dev/null 2>&1 && notify-send "git-sync · $repo" "$ref — $n commit(s): $subj" 2>/dev/null
-      echo "$sha" >>"$seen"
+  while IFS=$'\t' read -r repo ref n subj sha path behind; do
+    lines="$lines$repo: $(incoming_line "$ref" "$n" "$subj" "$behind")"$'\n'
+    # Announced once per repository (its path: two clones may share a folder name), branch and commit. A bare commit
+    # is what versions before 1.12.0 wrote, for claude/* branches only.
+    if [ "$NOTIFY" = 1 ] && ! grep -qxF "$path $ref $sha" "$seen" && ! { [ -z "$behind" ] && grep -qxF "$sha" "$seen"; }; then
+      command -v notify-send >/dev/null 2>&1 && notify-send "git-sync · $repo" "$(incoming_line "$ref" "$n" "$subj" "$behind")" 2>/dev/null
+      echo "$path $ref $sha" >>"$seen"
     fi
   done <"$STATE_DIR/incoming.tsv"
   [ "$NOTIFY" = 1 ] || printf '%s' "$lines"
