@@ -4,6 +4,17 @@ Every change to the harness that an operator can notice, newest first. Each entr
 not how it is built. Minor internal fixes live in the commits; they make the list only when they
 change behavior.
 
+## 2026-12-22 · Claude models are named by alias, so a new version needs no edit (audit 3.2.2, guards 1.12.1, loops 1.13.1)
+
+- **The line-up takes `opus`, `sonnet`, `fable`, `haiku` and `mythos`.** An alias counts as the same family as its
+  full ids, so an `opus` implementer with a `claude-opus-5-6` reviewer is refused, and an alias no longer brings the
+  unknown-model warning. The dashboard reports drift for an alias only when the role ran on another family.
+- **The defaults are aliases.** `develop-spec-min.js` works with `opus` unless `--model` says otherwise, and
+  `claude-min --review` falls back to `opus` when the line-up names no reviewer. The line-up the audit skill proposes
+  is written with aliases too.
+- **Prices for Opus 5.6 and Sonnet 5.6** in `loop-stats`. Sonnet 5 stays at $2 / $10: the announced increase was
+  cancelled, so its use since September is no longer overpriced.
+
 ## 2026-12-19 · git-sync can leave a repository out, and says when a branch fell behind (guards 1.12.0)
 
 - **`exclude=PATH`** in the git-sync config keeps a repository, and its worktrees, out of every backup. For a

@@ -24,12 +24,14 @@ const os = require('node:os');
 
 // USD per million tokens. Cache reads bill at 0.1x input unless the model lists its own `cr` (the 5.x
 // line reads cache at 0.025x-0.05x), cache writes at 1.25x (5-minute TTL) and 2x (1-hour TTL).
-// Prices checked against Anthropic's model table on 2026-12-08. A model id absent from this map renders `n/a` — an invented price is worse than
+// Prices checked against Anthropic's model table on 2026-12-22. A model id absent from this map renders `n/a` — an invented price is worse than
 // no price in a dashboard whose whole claim is that it doesn't invent numbers.
 const PRICE_PER_MTOK = {
+  'claude-opus-5-6': { in: 4, out: 20, cr: 0.2 },
   'claude-opus-5-5': { in: 4, out: 20, cr: 0.2 },
   'claude-fable-5-2': { in: 8, out: 40, cr: 0.2 },
   'claude-fable-5-1': { in: 10, out: 50, cr: 0.25 },
+  'claude-sonnet-5-6': { in: 2, out: 10, cr: 0.1 },
   'claude-sonnet-5-5': { in: 2, out: 10, cr: 0.1 },
   'claude-haiku-5-5': { in: 0.1, out: 0.5, cr: 0.01 },
   'claude-opus-5': { in: 5, out: 25 },
@@ -39,7 +41,7 @@ const PRICE_PER_MTOK = {
   'claude-fable-5': { in: 10, out: 50 },
   'claude-mythos-5': { in: 10, out: 50 },
   'claude-opus-4-5': { in: 5, out: 25 },
-  'claude-sonnet-5': { in: 3, out: 15, intro: { in: 2, out: 10, until: '2026-08-31' } },
+  'claude-sonnet-5': { in: 2, out: 10 },
   'claude-sonnet-4-6': { in: 3, out: 15 },
   'claude-sonnet-4-5': { in: 3, out: 15 },
   'claude-haiku-4-5': { in: 1, out: 5 },
@@ -1780,6 +1782,10 @@ function buildLineup(args, agents) {
   // The dashboard reads Claude Code's own transcripts — "configured" only makes sense against the
   // target this machine is actually running, which is always 'claude' here.
   const { resolved } = lineupMod.resolveLineup(lineup, 'claude');
+  // A configured alias (`opus`) names the line, not a version: any version of it is what was asked for.
+  const ranAnother = (cfg, ran) => (lineupMod.isClaudeAlias(cfg.model)
+    ? lineupMod.familyOf({ model: ran }) !== cfg.family
+    : baseModel(ran) !== baseModel(cfg.model));
   const rows = [];
   for (const role of lineupMod.ROLES) {
     const cfg = resolved[role];
@@ -1794,7 +1800,7 @@ function buildLineup(args, agents) {
       observedAgentType: observed ? observed.agentType : null,
       observedModel: observed ? observed.model : null,
       observedRuns: observed ? observed.runs : 0,
-      drift: !!(observed && baseModel(observed.model) !== baseModel(cfg.model)),
+      drift: !!(observed && ranAnother(cfg, observed.model)),
     });
   }
   return rows.length ? rows : null;

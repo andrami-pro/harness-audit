@@ -76,15 +76,20 @@ const baseModel = (m) => String(m || 'unknown').trim().replace(/\[[^\]]*\]$/, ''
 //   claude-3-5-sonnet-20241022     ── claude-sonnet: the legacy id puts the version BEFORE the
 //                                     tier, so the tier is found by scanning segments, not by
 //                                     position.
+//   opus, opus[1m], anthropic/opus ── claude-opus: the bare alias is what the line-up holds so that a
+//                                     new version never needs an edit. Only the exact tier name counts;
+//                                     another vendor's id that merely contains one is not Claude.
 //
 // Non-Anthropic ids (`zai/glm-5.2`, `nvidia-nim/zai/glm-5.2`) have no tier vocabulary to anchor on;
 // they fall back to the provider-stripped id minus its trailing version (`glm`) — for the same
 // reason, so that the same open-weight model reached through two providers is one family, not two.
 const CLAUDE_TIERS = ['opus', 'fable', 'sonnet', 'haiku', 'mythos'];
 const dropProvider = (id) => id.slice(id.lastIndexOf('/') + 1);
+const isClaudeAlias = (id) => CLAUDE_TIERS.includes(dropProvider(baseModel(id)));
 
 function familyOf(entry) {
   const bare = dropProvider(baseModel(entry && entry.model));
+  if (isClaudeAlias(bare)) return `claude-${bare}`;
   if (/^claude[-.]/.test(bare)) {
     const tier = bare.split(/[-.]/).find((seg) => CLAUDE_TIERS.includes(seg));
     if (tier) return `claude-${tier}`;
@@ -99,7 +104,7 @@ function familyOf(entry) {
 // provider-stripped id, so a provider-qualified Anthropic id is recognized rather than warned about
 // while its family silently goes unchecked.
 const KNOWN_MODEL_PATTERNS = [/^claude-(opus|fable|sonnet|haiku|mythos)-/, /^claude-\d/, /^glm-/];
-const isKnownModel = (id) => KNOWN_MODEL_PATTERNS.some((re) => re.test(dropProvider(baseModel(id))));
+const isKnownModel = (id) => isClaudeAlias(id) || KNOWN_MODEL_PATTERNS.some((re) => re.test(dropProvider(baseModel(id))));
 
 // The SOFT guardrail (D25b): invariants this repo has already decided and encoded elsewhere
 // (validate.js's "no stale model lineup" check). New entries here must have a real prior decision
@@ -434,7 +439,7 @@ function main() {
 
 
 module.exports = {
-  ROLES, baseModel, familyOf, isKnownModel, mergeLineups, resolveLineup,
+  ROLES, baseModel, familyOf, isClaudeAlias, isKnownModel, mergeLineups, resolveLineup,
   hardViolation, softViolations, recordException, MULTI_PROVIDER_TARGETS, KNOWN_INVARIANTS,
   loadCatalog, catalogProblems,
 };

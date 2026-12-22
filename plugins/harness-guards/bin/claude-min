@@ -94,7 +94,7 @@ const take = (flag, fallback) => {
 args.splice(args.indexOf(reviewOnly ? '--review-only' : '--review'), 1);
 if (reviewOnly && !args.includes('-p') && !args.includes('--print')) args.unshift('-p');
 const lineup = readJson(path.join(os.homedir(), '.agents', 'model-lineup.json'), {});
-const reviewModel = take('--review-model', lineup.defaults?.reviewer?.model ?? 'claude-opus-5-5');
+const reviewModel = take('--review-model', lineup.defaults?.reviewer?.model ?? 'opus');
 const reviewEffort = take('--review-effort', 'medium');
 const wantJson = take('--output-format', 'text') === 'json';
 const since = take('--base', null);

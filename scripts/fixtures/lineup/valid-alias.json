@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "defaults": {
+    "architect": {
+      "model": "fable"
+    },
+    "orchestrator": {
+      "model": "sonnet"
+    },
+    "implementer": {
+      "model": "opus"
+    },
+    "reviewer": {
+      "model": "fable"
+    },
+    "preflight": {
+      "model": "sonnet"
+    },
+    "scorer": {
+      "model": "fable"
+    },
+    "critic": {
+      "model": "sonnet"
+    },
+    "judge": {
+      "model": "fable"
+    }
+  }
+}

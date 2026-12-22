@@ -1796,6 +1796,8 @@ check('loop-stats aggregates every project under --all, and --brief withholds th
 //   invalid-legacy-id ......... claude-3-5-sonnet-20241022 vs claude-sonnet-5 — the legacy id puts
 //                               the version BEFORE the tier, so a position-based parse reads the
 //                               family as "claude-3".
+//   invalid-alias-same-family . opus vs claude-opus-5-6 — the line-up holds versionless aliases, and an
+//                               alias read as its own family ("opus") lets the pair through.
 //
 // Negative controls — each mutation applied, observed, reverted (2026-07-12, all exit 1):
 //   reviewer in invalid-same-family.json → claude-fable-5 (a genuinely different family) ..........
@@ -1816,7 +1818,7 @@ check('model-lineup.js rejects same-family reviewer/implementer fixtures', () =>
   execFileSync('node', [script, 'resolve', '--target', 'claude',
     '--file', path.join(ROOT, 'scripts/fixtures/lineup/valid.json')], { stdio: 'pipe' });
 
-  const rejected = ['invalid-same-family.json', 'invalid-provider-qualified.json', 'invalid-legacy-id.json'];
+  const rejected = ['invalid-same-family.json', 'invalid-provider-qualified.json', 'invalid-legacy-id.json', 'invalid-alias-same-family.json'];
   for (const fixture of rejected) {
     let status = null;
     try {
@@ -1830,6 +1832,84 @@ check('model-lineup.js rejects same-family reviewer/implementer fixtures', () =>
   }
 
   return `valid fixture resolves clean, ${rejected.length} same-family fixtures rejected (exit 2)`;
+});
+
+// Claude models are named by versionless alias wherever a name decides which model runs, so a new version never
+// needs an edit. Real ids stay where they record what ran: the price table and the transcripts.
+//
+// Negative controls (2026-12-22, each applied, observed, reverted — all exit 1):
+//   familyOf without the alias branch .......... "familyOf(opus) = opus, expected claude-opus", and the D25a check
+//                                                above accepts invalid-alias-same-family.json
+//   isKnownModel without the alias branch ...... "opus raises the unknown-model warning"
+//   drift compared by id for an alias .......... "an alias is reported as drift although the role ran on that line"
+//   either default back to claude-opus-5-5 ..... "develop-spec-min's default --model is …" · "claude-min's reviewer
+//                                                falls back to …"
+//   the claude-opus-5-6 price removed .......... "claude-opus-5-6 costs null, expected 24.2"
+//   claude-sonnet-5 back at $3 / $15 ........... "claude-sonnet-5 costs 18.3, expected 12.2"
+check('versionless aliases: same family as the full id, no warning, no false drift, and the default everywhere', () => {
+  const lineupJs = path.join(ROOT, 'plugins/harness-audit/scripts/model-lineup.js');
+  const M = require(lineupJs);
+  for (const tier of ['opus', 'sonnet', 'fable', 'haiku', 'mythos']) {
+    for (const id of [tier, `${tier}[1m]`, `anthropic/${tier}`, `openrouter/anthropic/${tier}[1m]`, `claude-${tier}-5-6`]) {
+      const family = M.familyOf({ model: id });
+      if (family !== `claude-${tier}`) throw new Error(`familyOf(${id}) = ${family}, expected claude-${tier}`);
+      if (!M.isKnownModel(id)) throw new Error(`${id} raises the unknown-model warning`);
+    }
+  }
+  // Another vendor's id keeps its family, one that contains a tier name included.
+  for (const [id, want] of [['zai/glm-5.2', 'glm'], ['deepseek-flash', 'deepseek-flash'], ['acme/opus-7', 'opus'], ['magnum-opus', 'magnum-opus']]) {
+    const family = M.familyOf({ model: id });
+    if (family !== want) throw new Error(`familyOf(${id}) = ${family}, expected ${want}: a non-Claude id changed family`);
+  }
+  if (M.isKnownModel('magnum-opus')) throw new Error('magnum-opus passed as a known Claude model');
+
+  const valid = path.join(ROOT, 'scripts/fixtures/lineup/valid-alias.json');
+  const r = JSON.parse(execFileSync('node', [lineupJs, 'resolve', '--target', 'claude', '--file', valid], { encoding: 'utf8' }));
+  if (r.unknownModels.length) throw new Error(`aliases reported as unknown: ${r.unknownModels.join(', ')}`);
+  const stamps = [r.resolved.implementer.stamp, r.resolved.reviewer.stamp, r.resolved.preflight.stamp].join(' ');
+  if (stamps !== 'opus fable sonnet') throw new Error(`stamps = ${stamps}, expected opus fable sonnet`);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-alias-'));
+  try {
+    // The telemetry fixture ran implementer on claude-opus-4-8 and reviewer on claude-fable-5.
+    const statsJs = path.join(ROOT, 'plugins/harness-guards/scripts/loop-stats.js');
+    const drift = (defaults) => {
+      const f = path.join(tmp, 'lineup.json');
+      fs.writeFileSync(f, JSON.stringify({ version: 1, defaults }));
+      const d = JSON.parse(execFileSync('node', [statsJs, '--root', path.join(ROOT, 'scripts/fixtures/telemetry'), '--project', 'demo', '--lineup', f, '--json'],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, HOME: tmp } }));
+      return d.lineup.filter((x) => x.drift).map((x) => x.role).join(' ');
+    };
+    const same = drift({ implementer: { model: 'opus' }, reviewer: { model: 'fable' } });
+    if (same) throw new Error(`an alias is reported as drift although the role ran on that line: ${same}`);
+    const other = drift({ implementer: { model: 'sonnet' }, reviewer: { model: 'claude-fable-5-2' } });
+    if (other !== 'implementer reviewer') throw new Error(`drift = "${other}", expected implementer (another line) and reviewer (another pinned version)`);
+
+    const minJs = 'plugins/harness-loops/scripts/develop-spec-min.js';
+    const { model } = require(path.join(ROOT, minJs)).parseArgs(['--tickets', 't']);
+    if (model !== 'opus') throw new Error(`develop-spec-min's default --model is ${model}, expected opus`);
+    for (const rel of [minJs, 'docs/loops.md']) if (!read(rel).includes('[--model opus]')) throw new Error(`${rel} documents another default --model`);
+
+    // claude-min with no line-up in HOME: a fake claude records the reviewer's model.
+    const seen = path.join(tmp, 'args.json');
+    fs.writeFileSync(path.join(tmp, 'claude'), `#!/usr/bin/env node\nrequire('fs').writeFileSync(${JSON.stringify(seen)}, JSON.stringify(process.argv));console.log('{"result":"VERDICT: CLEAN"}')\n`, { mode: 0o755 });
+    execFileSync('node', [path.join(ROOT, 'plugins/harness-guards/bin/claude-min'), '--review-only', 'x'],
+      { cwd: tmp, stdio: 'pipe', env: { ...process.env, HOME: tmp, PATH: `${tmp}:${process.env.PATH}` } });
+    const argv = JSON.parse(fs.readFileSync(seen, 'utf8'));
+    const reviewer = argv[argv.indexOf('--model') + 1];
+    if (reviewer !== 'opus') throw new Error(`claude-min's reviewer falls back to ${reviewer}, expected opus`);
+
+    // Prices by hand: 1M input + 1M output + 1M cache read.
+    const S = require(statsJs);
+    const usage = { in: 1e6, out: 1e6, cacheRead: 1e6, cw5: 0, cw1: 0 };
+    for (const [id, want] of [['claude-opus-5-6', 24.2], ['claude-sonnet-5-6', 12.1], ['claude-sonnet-5', 12.2]]) {
+      const got = S.costOf(S.priceFor(id, '2026-12-22T00:00:00Z'), usage);
+      if (got === null || Math.abs(got - want) > 1e-9) throw new Error(`${id} costs ${got}, expected ${want}`);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  return '5 aliases × 5 shapes · other vendors unchanged · stamps unchanged · drift by family for an alias · develop-spec-min and claude-min default to opus · 3 prices';
 });
 
 // D25c — `check` is the only thing in this repo that reads the *live* model registry, and it exists

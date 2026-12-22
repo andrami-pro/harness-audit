@@ -6,7 +6,7 @@
 //
 // Usage (from the checkout the tickets merge into, on the branch they merge into):
 //   node develop-spec-min.js --tickets <folder> [--confirmed] [--max-parallel 2] [--worktree-setup "<command>"]
-//                            [--gate "<command>"] [--model claude-opus-5-5] [--effort medium] [--base-port 5400]
+//                            [--gate "<command>"] [--model opus] [--effort medium] [--base-port 5400]
 //                            [--run-dir <path>]
 //   --confirmed       run the waves. Without it the tickets are read and the plan printed, nothing else
 //   --worktree-setup  run in each new worktree before its ticket starts (`npm ci`, a `cp` of gitignored files)
@@ -33,7 +33,7 @@ const log = (line) => process.stderr.write(`${line}\n`);
 const q = (v) => `'${String(v).replace(/'/g, "'\\''")}'`;
 
 function parseArgs(argv) {
-  const a = { tickets: '', confirmed: false, maxParallel: 2, worktreeSetup: null, gate: null, model: 'claude-opus-5-5', effort: 'medium', basePort: 5400, runDir: null };
+  const a = { tickets: '', confirmed: false, maxParallel: 2, worktreeSetup: null, gate: null, model: 'opus', effort: 'medium', basePort: 5400, runDir: null };
   const value = (k, i) => { if (argv[i + 1] === undefined) throw new Error(`${k} needs a value`); return argv[i + 1]; };
   for (let i = 0; i < argv.length; i += 1) {
     const k = argv[i];

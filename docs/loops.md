@@ -466,7 +466,7 @@ plans, makes the worktrees (`.claude/worktrees/<folder>-<id>`), runs the gate (`
 `bash .claude/verify.sh`), commits, merges and writes the Status lines. A merge conflict gets one `claude-min` run in
 the ticket's worktree; a ticket set back to `ready-for-agent` whose branch already holds its work goes straight to
 landing. `node scripts/develop-spec-min.js --tickets <folder> [--confirmed] [--max-parallel 2] [--worktree-setup "<cmd>"]
-[--gate "<cmd>"] [--model claude-opus-5-5] [--effort medium] [--base-port 5400]`. On scrap-ui tickets 06 and 07
+[--gate "<cmd>"] [--model opus] [--effort medium] [--base-port 5400]`. On scrap-ui tickets 06 and 07
 (2026-12-18) a blind judge scored it 88 against 76 for plain Claude sessions on the same tickets, at $5.55 per ticket
 against $3.00.
 

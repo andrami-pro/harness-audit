@@ -239,7 +239,8 @@ baked into this skill.
      --global ~/.agents/model-lineup.json --project .agents/model-lineup.json
    ```
 2. **Nothing found?** Propose the shipped `defaults` block (§Esquemas, D25 — Opus implementer, Fable
-   reviewer/scorer/architect/judge, Sonnet orchestrator/preflight/critic) as this project's line-up, and
+   reviewer/scorer/architect/judge, Sonnet orchestrator/preflight/critic) as this project's line-up, each
+   model written as its versionless alias (`opus`, `fable`, `sonnet`) so a new version never needs an edit, and
    **write `~/.agents/model-lineup.json` only with the human's consent**: "No model-lineup.json exists yet.
    Set one up globally with these defaults (Opus implementer / Fable reviewer / Sonnet preflight)?" A no
    means Step 4b uses the hardcoded table below for this run only — nothing gets written.
@@ -285,16 +286,16 @@ baked into this skill.
 **This step is mandatory for every audit**, regardless of project size or maturity. Write the project wrapper `.claude/workflows/develop-phase.js` (below) with the line-up resolved in Step 4a (fallback: Scout=Haiku → Analyst=Opus → Implementer=Opus → Reviewer=Fable,
 then the gate on Sonnet — the table below). Without model differentiation the loop degrades to self-critique-level accuracy; with an independent reviewer it catches materially more defects before merge. *(Provenance: the often-cited ~62% → ~89% figures are directional targets — not reproduced independently here. A reproducible A/B is planned: see `benchmarks/` (TODO) and WHITEPAPER §8.1. Until then, treat the gap as qualitative, not measured.)*
 
-**Model assignment rationale (fallback lineup absent a resolved `model-lineup.json`: Opus 4.8 / Fable 5 / Sonnet 5 — a role/cost-fit heuristic, pending the benchmark above):**
+**Model assignment rationale (fallback lineup absent a resolved `model-lineup.json`: `opus` / `fable` / `sonnet` — a role/cost-fit heuristic, pending the benchmark above):**
 
 | Role | Model class | Why |
 |------|-------------|-----|
-| Orchestrator | Mythos tier (e.g. Fable 5) | Designs the loop, owns the rubric, manages memory across sessions |
-| Scout | fast/cheap (e.g. Haiku 4.5) | Reads the repo and returns a ≤ 400-word brief — retrieval, not judgement. Read-only |
+| Orchestrator | Mythos tier (e.g. Fable) | Designs the loop, owns the rubric, manages memory across sessions |
+| Scout | fast/cheap (e.g. Haiku) | Reads the repo and returns a ≤ 400-word brief — retrieval, not judgement. Read-only |
 | Analyst | workhorse frontier (e.g. Opus) | Verifies the brief and returns a ≤ 300-word plan; can stop the run on a blocker before the implementer spends anything. A Mythos-tier model rarely pays off in this seat: one call per task, and on the public indices we checked the quality gap over a frontier-cheap model is smaller than the price gap |
-| Implementer | workhorse frontier (e.g. Opus 4.8) | Strong code generation at sustainable cost for the 80% of the work |
-| Reviewer | Mythos tier (e.g. Fable 5) | An independent reviewer beats self-critique (directional; numbers pending the benchmark above) — and a *different family* than the implementer, on purpose (cross-family review reduces shared blind spots). May be a non-Anthropic model reached through the Step 4c bridge |
-| Preflight checks | mid/fast (e.g. Sonnet 5) | Command execution + result parsing — cheap, fast, reliable |
+| Implementer | workhorse frontier (e.g. Opus) | Strong code generation at sustainable cost for the 80% of the work |
+| Reviewer | Mythos tier (e.g. Fable) | An independent reviewer beats self-critique (directional; numbers pending the benchmark above) — and a *different family* than the implementer, on purpose (cross-family review reduces shared blind spots). May be a non-Anthropic model reached through the Step 4c bridge |
+| Preflight checks | mid/fast (e.g. Sonnet) | Command execution + result parsing — cheap, fast, reliable |
 | Complex security review | Mythos tier, extended thinking | Use only for high-criticality phases: injection testing, threat modeling |
 
 > The model *classes* matter more than any specific name. Substitute the equivalent tier in whatever harness you run (Claude Code / Codex / Cursor). The point is role-differentiated capability — and an implementer/reviewer split across model families — not a fixed lineup.
